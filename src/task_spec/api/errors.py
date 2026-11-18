@@ -61,6 +61,36 @@ class PostingNotFound(DomainError):
         super().__init__(f"공고를 찾을 수 없습니다: {posting_id}")
 
 
+class ReadmeNotAvailable(DomainError):
+    """README 가 없거나, 검사·검증을 마치지 않은 빌드 (review 전·failed)."""
+
+    code = "readme_not_available"
+    status_code = 404
+
+    def __init__(self, build_id: str, reason: str) -> None:
+        super().__init__(f"지원자 README 를 볼 수 없습니다 ({reason}): {build_id}")
+
+
+class FacilitatorNotAvailable(DomainError):
+    """진행자 보기를 줄 수 없음 — 검사·검증을 마치지 않은 빌드이거나 공통 과제 명세가 없다."""
+
+    code = "facilitator_not_available"
+    status_code = 404
+
+    def __init__(self, build_id: str, reason: str) -> None:
+        super().__init__(f"진행자 자료를 볼 수 없습니다 ({reason}): {build_id}")
+
+
+class CasesNotAvailable(DomainError):
+    """테스트 정보를 볼 수 없음 — 검사·검증을 마치지 않은 빌드."""
+
+    code = "cases_not_available"
+    status_code = 404
+
+    def __init__(self, build_id: str, reason: str) -> None:
+        super().__init__(f"테스트 정보를 볼 수 없습니다 ({reason}): {build_id}")
+
+
 class UiDisabled(DomainError):
     code = "not_found"
     status_code = 404
@@ -87,6 +117,60 @@ class FileTooLarge(DomainError):
 class ServiceUnavailable(DomainError):
     code = "service_unavailable"
     status_code = 503
+
+
+class BuildNotFound(DomainError):
+    code = "build_not_found"
+    status_code = 404
+
+    def __init__(self, build_id: str) -> None:
+        super().__init__(f"빌드를 찾을 수 없습니다: {build_id}")
+
+
+class CommonTaskNotFound(DomainError):
+    code = "common_task_not_found"
+    status_code = 404
+
+    def __init__(self, common_id: str) -> None:
+        super().__init__(f"공통 과제를 찾을 수 없습니다: {common_id}")
+
+
+class CommonTaskGone(DomainError):
+    """승인하려는 명세가 가리키는 공통 과제 판이 저장소에 없다 — 확정하면 실패하므로 승인 전에 막는다."""
+
+    code = "common_task_gone"
+    status_code = 409
+
+    def __init__(self, common_ids: list[str], *, run_id: str) -> None:
+        super().__init__(
+            f"이 명세가 가리키는 공통 과제가 저장소에 없습니다 ({', '.join(common_ids)}) — "
+            "같은 공고로 명세를 다시 만드세요",
+            run_id=run_id,
+        )
+
+
+class BuildRuleViolation(DomainError):
+    """빌드 저장소 규칙 위반 (상태·역할 충돌) — 저장소 메시지는 id·상태·역할만 담는다."""
+
+    code = "build_rule_violation"
+    status_code = 409
+
+
+class DeliveryTargetNotConfigured(DomainError):
+    """DB 에 등록된 대상이지만 API 설정(SFTP_TARGETS__<이름>__*)에 접속 정보가 없다 — 이름만 담는다."""
+
+    code = "delivery_target_not_configured"
+    status_code = 409
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"전달 대상 {name} 의 접속 설정이 없습니다 (docs/deploy.md 2-11)")
+
+
+class BuildApprovalInvalid(DomainError):
+    """빌드 승인 그래프가 resume 값을 받지 않고 다시 기다린다 — 사유는 검토 표시 판단·저장소 규칙 (원문 없음)."""
+
+    code = "build_approval_invalid"
+    status_code = 422
 
 
 class InvalidUpload(DomainError):
@@ -122,3 +206,24 @@ def install_error_handlers(app: FastAPI) -> None:
     async def _internal(request: Request, exc: Exception) -> JSONResponse:
         logger.error("unhandled error type=%s path=%s", type(exc).__name__, request.url.path)
         return _response(500, "internal_error", "내부 오류", request.path_params.get("run_id"))
+
+
+class PullUnauthorized(DomainError):
+    """받는 쪽 토큰이 없거나 맞지 않음 (/pull) — 어느 토큰이 틀렸는지 말하지 않는다."""
+
+    code = "pull_unauthorized"
+    status_code = 401
+
+    def __init__(self) -> None:
+        super().__init__("받는 쪽 토큰이 필요합니다 (Authorization: Bearer <토큰>)")
+
+
+class PullNotAvailable(DomainError):
+    """이 토큰의 역할로 가져갈 수 있는 묶음이 아님 — 빌드가 없거나, 승인·확정 전이거나, 그 역할의 묶음·파일이 없다.
+    어느 쪽인지 구분하지 않는다 (받는 쪽에 다른 빌드의 상태를 알리지 않게)."""
+
+    code = "pull_not_available"
+    status_code = 404
+
+    def __init__(self, build_id: str) -> None:
+        super().__init__(f"{build_id}: 가져갈 수 있는 묶음이 없습니다")

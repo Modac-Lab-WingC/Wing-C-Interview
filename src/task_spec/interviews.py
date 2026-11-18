@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field
 
 from task_spec.schemas.base import Schema
 from task_spec.schemas.domain import TaskItem
 from task_spec.schemas.incident import PublicIncident
+from task_spec.schemas.interview_answer import AnswerValidationRecord
 from task_spec.schemas.provenance import Provenance
 
 
@@ -43,7 +44,9 @@ def render_jd(draft: JDDraftOutput) -> str:
 
 def jd_warnings(text: str, facts: list[str]) -> list[str]:
     warnings = []
-    if not all(header in text for header in ("담당업무", "자격요건", "우대사항")):
+    if not all(
+        re.search(header, text) for header in (r"담당\s*업무", r"자격\s*요건", r"우대\s*사항")
+    ):
         warnings.append("담당업무·자격요건·우대사항 절을 확인해 주세요")
     if re.search(r"(?:RoleScorecard|Rubric|ESCO|NCS|O[1-9]\d*)\b", text):
         warnings.append("내부 평가·분류 ID가 공고에 들어 있습니다")
@@ -175,51 +178,6 @@ def parse_project(text: str) -> ProjectTags:
     return ProjectTags.model_validate(values)
 
 
-class GeneralQuestion(Schema):
-    question: str
-    artifact_ids: list[str] = Field(min_length=1)
-    response_rule: str = (
-        "관련 자료를 요청해 직접 판단하도록 안내합니다. 원인이나 정답은 알려주지 않습니다."
-    )
-
-
-class TargetedQuestion(Schema):
-    question_id: str
-    question: str
-    hidden_condition: str
-    answer: str | None = None
-
-
-class ResultCriterion(Schema):
-    criterion_id: str = Field(min_length=1)
-    expected_result: str = Field(min_length=1)
-    evidence: list[str] = Field(min_length=1)
-    partial_credit: str = Field(min_length=1)
-    full_credit: str = Field(min_length=1)
-    max_points: int = Field(ge=1, le=100)
-
-
-class ResultRubric(Schema):
-    task_id: str = Field(min_length=1)
-    criteria: list[ResultCriterion] = Field(min_length=1)
-
-    @model_validator(mode="after")
-    def valid_scores(self) -> ResultRubric:
-        if sum(c.max_points for c in self.criteria) != 100:
-            raise ValueError("결과 평가 항목의 배점 합계는 과제별로 100점이어야 합니다")
-        if len({c.criterion_id for c in self.criteria}) != len(self.criteria):
-            raise ValueError("결과 평가 항목 ID가 중복되었습니다")
-        return self
-
-
-class ResultRubricDraftInput(Schema):
-    tasks_json: str = Field(min_length=1)
-
-
-class ResultRubricDraftOutput(Schema):
-    result_rubrics: list[ResultRubric] = Field(min_length=1)
-
-
 class TeamContext(Schema):
     expected_outcome_90_days: str | None = None
     decision_situation: str | None = None
@@ -257,21 +215,19 @@ def posting_team_context(jd_text: str) -> TeamContext:
     return TeamContext(**values)
 
 
-def validate_result_rubrics(tasks: list[TaskItem], rubrics: list[ResultRubric]) -> None:
-    ids = [task.task_id for task in tasks]
-    if len(rubrics) != len(ids) or {r.task_id for r in rubrics} != set(ids):
-        raise ValueError("공통 과제와 모든 확장 슬롯의 결과 루브릭이 각각 필요합니다")
-    for task in tasks:
-        rubric = next(r for r in rubrics if r.task_id == task.task_id)
-        artifact_ids = {a.artifact_id for a in task.artifacts}
-        cited_ids = {
-            artifact_id
-            for criterion in rubric.criteria
-            for evidence in criterion.evidence
-            for artifact_id in re.findall(r"(?<![A-Za-z0-9_])a\d{1,2}(?![A-Za-z0-9_])", evidence)
-        }
-        if not cited_ids <= artifact_ids:
-            raise ValueError(f"{task.task_id} 결과 루브릭에 없는 자료 ID가 인용되었습니다")
+class GeneralQuestion(Schema):
+    question: str
+    artifact_ids: list[str] = Field(min_length=1)
+    response_rule: str = (
+        "관련 자료를 요청해 직접 판단하도록 안내합니다. 원인이나 정답은 알려주지 않습니다."
+    )
+
+
+class TargetedQuestion(Schema):
+    question_id: str
+    question: str
+    hidden_condition: str
+    answer: str | None = None
 
 
 class InterviewSpec(Schema):
@@ -283,17 +239,18 @@ class InterviewSpec(Schema):
     incident: PublicIncident | None = None  # 기존 승인 판본도 읽을 수 있게 선택 필드
     incident_confirmation: dict[str, str | int] | None = None
     incident_provenance: list[dict] = Field(default_factory=list)
+    answer_validation: AnswerValidationRecord | None = None
     team_context: TeamContext | None = None
     common_task: TaskItem
-    common_task_provenance: list[Provenance] = Field(default_factory=list)
     extension_slots: list[TaskItem] = Field(default_factory=list)
     general_questions: list[GeneralQuestion]
     targeted_questions: list[TargetedQuestion]
     hidden_requirements: list[str] = Field(default_factory=list)
     evaluation_intent: list[str]
     evaluation_criteria: list[str] = Field(default_factory=list)
-    result_rubrics: list[ResultRubric] = Field(default_factory=list)
-    result_rubric_provenance: Provenance | None = None
+    generation_provenance: list[Provenance] = Field(default_factory=list)
+    # 이전 작업본은 읽되 새 명세에는 루브릭을 저장하지 않는다.
+    result_rubrics: list[dict] = Field(default_factory=list, exclude=True)
     review_flags: list[str] = Field(default_factory=list)
 
 

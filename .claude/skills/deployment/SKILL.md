@@ -12,7 +12,8 @@ description: P1 과제 명세 서비스의 컨테이너 구성·내부망 배포
 
 | 구성 | 이미지 | 네트워크·포트 | 볼륨 |
 |---|---|---|---|
-| API | `task-api:<버전>` (`docker/api/Dockerfile`) | `task-net`, 기본 `127.0.0.1:8001 → 8000` | `task_data:/data` (권한 700) |
+| API | `task-api:<버전>` (`docker/api/Dockerfile`) | `task-net`, 기본 `127.0.0.1:8001 → 8000` | `task_data:/data` (권한 700), 묶음 `IMAGES_DIR`(호스트 경로, 같은 경로 읽기 전용) — rootless 면 `--userns=keep-id:uid=10001,gid=10001` (docs/deploy.md 2-7) |
+| builder (#129) | `task-builder:<버전>` (`docker/builder/Dockerfile`) | `--network host` (DB 호스트 루프백·LLM) | **builder 전용 호스트 사용자**의 rootless podman 소켓, `/srv/task-spec/builder/{work,tools}`·`IMAGES_DIR` 는 같은 절대 경로 — DB 는 `task_builder` 역할 (`docker/builder/db-role.sql`), 묶음 0640/0750 + 기본 ACL (docs/deploy.md 2-8) |
 | DB | `task-db:1` (`docker/db/Dockerfile`, PG16 + pgvector) | `task-net`(이름 `task_db`), `127.0.0.1:5434 → 5432` | `task_db_data` |
 | nginx (사내망 밖 접속 시 필수) | `nginx:1.27-alpine` + `docker/nginx/nginx.conf` | **호스트 네트워크**, `443`·`80` 직접 수신, API 는 `127.0.0.1:8001` | 인증서·htpasswd·ACME webroot 읽기 전용 마운트 |
 
@@ -20,7 +21,7 @@ description: P1 과제 명세 서비스의 컨테이너 구성·내부망 배포
 
 - 넣는 것: 설치된 패키지(`src/`), `prompts/`, `incidents/`. tesseract(kor+eng).
 - **넣지 않는 것: `data/`, `.env`, `tests/`, `eval/`, 덤프** — `.containerignore`, `build_release.sh` 가 검사한다.
-- 비밀값은 실행 때 `--env-file`(서버 `/etc/task-spec/env`, 권한 600)로만. 이미지·로그·스크립트에 쓰지 않는다.
+- 비밀값은 실행 때 `--env-file`(`docker/api/.env`, gitignore·권한 600 — `run.sh` 기본값) [확정: 2026-11-06]로만. 이미지·로그·스크립트에 쓰지 않는다.
 - 지원자 데이터는 볼륨 `task_data`(`DATA_DIR=/data`)와 DB 체크포인트에만 있다 — 이미지·로그로 새지 않게.
 - **uvicorn 워커 1개** — 실행 상태·SSE 를 프로세스 안에서 관리한다(`api/launcher.py`). 늘리려면 실행 추적을 바깥으로 빼는 설계가 먼저.
 - 운영 `ONTOLOGY_VERSION` 은 `dev` 별칭이 아니라 고정 버전 문자열 (불변식 4). 기동 시 적재되지 않은 버전이면 실패한다.
@@ -47,7 +48,7 @@ podman exec task_db pg_restore -U task -d task_db --no-owner --no-privileges -j 
 # (pg 테스트용) createdb task_db_test 후 같은 덤프 복원 — 온톨로지 스키마·규칙이 같다
 
 # API
-install -m 600 docker/api/env.example /etc/task-spec/env   # 값 채우기
+install -m 600 docker/api/env.example docker/api/.env   # 값 채우기 (DATABASE_URL 호스트 = task_db:5432)
 TASK_API_IMAGE=task-api:<버전> docker/api/run.sh            # 내부망 접속: TASK_API_BIND=<서버IP>:8001
 ```
 
@@ -69,6 +70,9 @@ env 항목은 `docker/api/env.example` (= `.env.example` 중 운영에 필요한
 - privkey 600. htpasswd 는 640(그룹 = 컨테이너 nginx gid 101, `run.sh` 가 맞춤) — worker 가 요청마다 읽는다.
   `run.sh` 가 만드는 설정 조각은 `/etc/task-spec/nginx/` (재부팅 후 재시작에 필요 — `/tmp` 금지).
 - 설정을 바꾸면 이 서버에서 `nginx -t` 로 문법만 확인 (더미 인증서·htpasswd, `upstream.conf` 에 `127.0.0.1:8001`).
+  운영 컨테이너는 `nginx.conf` 파일 하나를 바인드한다 — `git pull` 등으로 파일이 새로 생기면 reload 가 아니라 restart 해야 반영된다 (`docs/deploy.md` 2-6).
+- 8443 은 Wing 코딩 테스트(`wing-web` 127.0.0.1:8080, 같은 Basic 인증)와 미리보기 서브도메인. Wing 관리 화면은 Task API 를 443 으로 CORS 호출한다
+  (허용 origin `.allow_list`) [확정: 2026-11-18 사용자 — 8443 아래 중계 경로 대신 CORS].
 
 ## 4. 업그레이드·롤백·백업
 

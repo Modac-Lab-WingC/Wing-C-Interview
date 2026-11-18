@@ -13,6 +13,7 @@ from task_spec.schemas import DraftTaskOutput, NcsCriterion, TargetCompetency, T
 from task_spec.spec.draft import (
     FLAG_DRAFT_FAILED,
     FLAG_DRAFT_INVALID,
+    FLAG_DRAFT_REPAIRED,
     FLAG_NOTE_DROPPED,
     FLAG_NOTE_TOO_LONG,
     DraftContext,
@@ -203,12 +204,15 @@ async def test_draft_reasks_once_then_ok() -> None:
 
 
 async def test_draft_invalid_twice_repairs_and_flags() -> None:
+    """고쳐 쓰기 뒤 다시 검사 — 풀린 문제는 '코드가 고침', 남은 문제만 '자동 검증 실패' (2026-11-15 손 시범 seats-ae1029)."""
     bad = json.dumps(_draft(tech_used=["Rust"]), ensure_ascii=False)
     fake = FakeBackend().push(Completion(bad), Completion(bad))
     res = await draft_task(_ctx(), llm=_client(fake), prompts=PROMPTS)  # type: ignore[arg-type]
     assert len(fake.calls) == 2
     assert res.output is not None and res.output.tech_used == []
-    assert len(res.flags) == 1 and res.flags[0].startswith(FLAG_DRAFT_INVALID)
+    assert len(res.flags) == 1 and res.flags[0].startswith(FLAG_DRAFT_REPAIRED)
+    assert "Rust" in res.flags[0]  # 무엇을 고쳤는지 승인자가 본다
+    assert not any(f.startswith(FLAG_DRAFT_INVALID) for f in res.flags)
 
 
 async def test_draft_llm_failure_keeps_skeleton() -> None:
@@ -251,3 +255,55 @@ def test_check_flags_root_cause_revealed_in_visible_text() -> None:
     spaced = _out(scenario="가상의 회사에서 잠금  경합 이 의심된다.")  # 띄어쓰기만 다른 경우도
     assert any("핵심 원인 개념" in p for p in check(spaced, _ctx()))
     assert check(_out(), _ctx()) == []  # invariant 에만 있는 것은 괜찮다 (지원자에게 안 보임)
+
+
+def test_long_artifact_is_trimmed_by_lines_and_flagged() -> None:
+    # 2026-11-10 갱신 손실 재료: 자료를 3000자 넘게 써 스키마 위반 4번 — 코드가 줄 단위로 줄이고 사람 확인 (사용자 결정)
+    from task_spec.schemas.domain import ARTIFACT_MAX, ARTIFACT_TRIMMED, Artifact
+    from task_spec.spec.draft import trimmed_artifacts
+
+    long = "\n".join(f"2026-11-01 10:00:{i:02d} item=7 qty=-1 status=200" for i in range(200))
+    a = Artifact(artifact_id="a1", title="요청 기록 발췌", content=long, role="key")
+    assert len(a.content) <= ARTIFACT_MAX and a.content.endswith(ARTIFACT_TRIMMED)
+    kept = a.content.removesuffix(ARTIFACT_TRIMMED).rstrip().splitlines()
+    assert all(line in long.splitlines() for line in kept)  # 줄 중간에서 자르지 않는다
+    short = Artifact(artifact_id="a2", title="설정", content="x=1", role="support")
+    assert short.content == "x=1"
+
+    class Out:
+        artifacts = [a, short]
+        debug_stage = None
+
+    assert trimmed_artifacts(Out()) == ["a1"]
+
+
+def test_cross_family_targets_only_for_other_job_families() -> None:
+    # 2026-11-10 갱신 손실 명세: 백엔드 공고의 'React·Vue 프론트엔드' 역량 수행준거를 인용하지 못해 실패 — 기능형에서만 표시로
+    from dataclasses import replace
+
+    from task_spec.spec.draft import cross_family_targets
+
+    ctx = _ctx()
+    fe = TargetCompetency(
+        competency_id="comp:fe.framework", label="React·Vue", ncs_criterion_ids=["E9.1#1"]
+    )
+    sql = TargetCompetency(competency_id="comp:data.sql", label="SQL", ncs_criterion_ids=["E8.1#1"])
+    infra = TargetCompetency(competency_id="comp:infra.server_ops", label="서버 인프라")
+    backend = replace(ctx, targets=[*ctx.targets, fe, sql, infra], sub="sw.backend")
+    assert [t.competency_id for t in cross_family_targets(backend)] == [
+        "comp:fe.framework",
+        "comp:infra.server_ops",
+    ]
+    assert cross_family_targets(replace(backend, sub="sw.frontend")) == [
+        infra
+    ]  # 프론트 공고의 fe.* 는 그대로
+    assert cross_family_targets(replace(backend, sub=None)) == []  # 직군을 모르면 예전처럼
+    # 검사: 빼라고 한 역량만 인용 검사에서 빠진다 (이슈형은 skip_targets 를 주지 않아 예전 그대로)
+    out = _out()
+    full = check(out, backend)
+    assert any("comp:fe.framework" in p for p in full)
+    skipped = check(
+        out, backend, skip_targets=frozenset({"comp:fe.framework", "comp:infra.server_ops"})
+    )
+    assert not any("comp:fe.framework" in p for p in skipped)
+    assert any("comp:data.sql" in p for p in skipped)

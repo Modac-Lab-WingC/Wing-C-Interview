@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -16,8 +15,6 @@ from task_spec.interviews import (
     GeneralQuestion,
     InterviewSpec,
     ProjectTags,
-    ResultCriterion,
-    ResultRubric,
     TargetedQuestion,
 )
 from task_spec.schemas import Artifact, PublicIncident, TargetCompetency, TaskItem, TechEnv
@@ -25,6 +22,28 @@ from tests.api.conftest import make_settings
 from tests.graph.test_postgres import test_db_url  # noqa: F401
 
 pytestmark = pytest.mark.pg
+
+
+async def test_common_approval_failure_rolls_back_interview_snapshot(test_db_url):  # noqa: F811
+    from task_spec.spec.store import CommonTaskStore
+
+    common = await CommonTaskStore.open(test_db_url)
+    store = await InterviewStore.open(test_db_url)
+    row = await store.create({"stage": "task_review"})
+    try:
+        with pytest.raises(KeyError):
+            await store.approve(
+                row["id"], row["revision"], {}, "가상 담당자", common_id="ct-missing-interview-test"
+            )
+        current = await store.get(row["id"])
+        assert current["revision"] == row["revision"]
+        assert current["state"]["stage"] == "task_review"
+        assert await store.approved(row["id"], row["revision"]) is None
+    finally:
+        async with store.pool.connection() as conn:
+            await conn.execute("DELETE FROM public.recruiter_interview WHERE id=%s", (row["id"],))
+        await store.close()
+        await common.close()
 
 
 async def test_approval_handoff_is_authenticated_and_immutable(
@@ -109,22 +128,6 @@ async def test_approval_handoff_is_authenticated_and_immutable(
                 hidden_requirements=["숨은 조건"],
                 evaluation_intent=["자료와 판단을 검증"],
                 evaluation_criteria=["자료를 확인해 판단"],
-                result_rubrics=[
-                    ResultRubric(
-                        task_id=one.task_id,
-                        criteria=[
-                            ResultCriterion(
-                                criterion_id="r1",
-                                expected_result="교착의 원인과 재발 방지 방안",
-                                evidence=["자료 a1의 대기 기록", "원인 분석 보고서"],
-                                partial_credit="교착을 언급하지만 자료 근거가 부족함",
-                                full_credit="자료를 근거로 교착과 개선안을 설명함",
-                                max_points=100,
-                            )
-                        ],
-                    )
-                    for one in (task, slot)
-                ],
                 review_flags=[
                     "수정 전 경고",
                     "과제 서술 자동 검증 실패 (재요청 후에도) — 고쳐 쓴 항목 확인 필요: 과거 판본",
@@ -141,7 +144,9 @@ async def test_approval_handoff_is_authenticated_and_immutable(
                 "incident_confirmed": incident.model_dump(mode="json"),
                 "incident_confirmation": incident_confirmation,
                 "incident_source": "public_fixed",
+                "result_rubrics_confirmed": False,
             }
+            state["spec"]["result_rubrics"] = [{"task_id": task.task_id, "criteria": []}]
             updated = await store.save(interview_id, row["revision"], state)
             assert updated is not None
             revision = updated["revision"]
@@ -155,32 +160,31 @@ async def test_approval_handoff_is_authenticated_and_immutable(
                 json={"answers": {"q1": "이 범위까지 알려주세요"}, "revision": revision},
             )
             assert answered.status_code == 200
+            assert "result_rubrics" not in answered.json()["spec"]
             revision = answered.json()["revision"]
-            still_blocked = await client.post(
-                f"/interviews/{interview_id}/approve",
-                json={"reviewer": "담당자", "revision": revision},
-            )
-            assert still_blocked.status_code == 422
-            rubrics = answered.json()["spec"]["result_rubrics"]
-            invalid_rubrics = [
-                {**rubrics[0], "criteria": [{**rubrics[0]["criteria"][0], "max_points": 99}]}
-            ]
-            invalid = await client.post(
-                f"/interviews/{interview_id}/rubrics",
-                json={"result_rubrics": invalid_rubrics, "revision": revision},
-            )
-            assert invalid.status_code == 422
-            confirmed = await client.post(
-                f"/interviews/{interview_id}/rubrics",
-                json={"result_rubrics": rubrics, "revision": revision},
-            )
-            assert confirmed.status_code == 200
-            revision = confirmed.json()["revision"]
+            assert (
+                await client.post(
+                    f"/interviews/{interview_id}/rubrics",
+                    json={"revision": revision, "result_rubrics": []},
+                )
+            ).status_code == 404
             approved = await client.post(
                 f"/interviews/{interview_id}/approve",
                 json={"reviewer": "담당자", "revision": revision},
             )
-            assert approved.status_code == 200
+            assert approved.status_code == 422
+            assert "이전 진단" in approved.json()["error"]["message"]
+            legacy_payload = {
+                **answered.json()["spec"],
+                "interview_id": interview_id,
+                "revision": revision,
+                "job_posting": {
+                    "company": "가상 회사",
+                    "title": "백엔드 개발자",
+                    "text": "가상 공고",
+                },
+            }
+            assert await store.approve(interview_id, revision, legacy_payload, "담당자")
             detail_path = f"/evaluation/specs/{interview_id}/revisions/{revision}"
             assert (await client.get(detail_path)).status_code == 401
             assert (
@@ -190,9 +194,7 @@ async def test_approval_handoff_is_authenticated_and_immutable(
             assert detail.status_code == 200
             assert detail.json()["targeted_questions"][0]["answer"] == "이 범위까지 알려주세요"
             assert detail.json()["common_task"]["artifacts"][0]["content"] == "가상 로그"
-            assert (
-                sum(c["max_points"] for c in detail.json()["result_rubrics"][0]["criteria"]) == 100
-            )
+            assert "result_rubrics" not in detail.json()
             candidate_path = f"{detail_path}/candidate"
             for endpoint in (
                 candidate_path,
@@ -230,7 +232,7 @@ async def test_approval_handoff_is_authenticated_and_immutable(
             report = (await client.get(f"{detail_path}/report", headers=headers)).json()
             assert report["job_posting"]["text"] == "가상 공고"
             assert report["problem"]["task_id"] == task.task_id
-            assert report["result_rubrics"] == rubrics
+            assert "result_rubrics" not in report
             assert (
                 await client.get(
                     f"/evaluation/specs/{interview_id}/revisions/{revision + 1}/candidate",
@@ -246,17 +248,11 @@ async def test_approval_handoff_is_authenticated_and_immutable(
             )
             revised = await client.post(
                 f"/interviews/{interview_id}/revise",
-                json={"target": "rubrics", "note": "배점 검토", "revision": revision + 1},
+                json={"target": "questions", "note": "질문 검토", "revision": revision + 1},
             )
             assert revised.status_code == 200
-            assert revised.json()["result_rubrics_confirmed"] is False
+            assert revised.json()["spec"]["targeted_questions"][0]["answer"] is None
 
-            async def fake_rubrics(*_, **kwargs):
-                assert kwargs["team_context"] is None
-                return [ResultRubric.model_validate(rubric) for rubric in rubrics], None
-
-            monkeypatch.setattr(interviews, "draft_result_rubrics", fake_rubrics)
-            app.state.postings = SimpleNamespace(llm=object(), prompts=object())
             updated_task = task.model_copy(update={"slots": [slot], "review_flags": []})
             common_changed = await client.post(
                 f"/interviews/{interview_id}/revise",
@@ -267,11 +263,10 @@ async def test_approval_handoff_is_authenticated_and_immutable(
                     "revision": revised.json()["revision"],
                 },
             )
-            assert common_changed.status_code == 200
-            assert common_changed.json()["spec"]["review_flags"] == ["공개 사례 확인 필요"]
+            assert common_changed.status_code == 422
             changed = await client.post(
                 f"/interviews/{interview_id}/project",
-                json={"text": "", "revision": common_changed.json()["revision"]},
+                json={"text": "", "revision": revised.json()["revision"]},
             )
             assert changed.status_code == 200 and changed.json()["stage"] == "incident_interview"
             assert changed.json()["incident_confirmed"] is None

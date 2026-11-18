@@ -74,30 +74,7 @@ async def test_chat_jd_to_confirmed_posting(test_db_url: str, tmp_path: Path) ->
                 )
                 assert response.status_code == 200, response.text
                 state = response.json()
-            assert state["stage"] == "brief" and "90일" in state["messages"][-1]["text"]
-            rejected = await client.post(
-                f"/interviews/{interview_id}/messages",
-                json={"text": "password=fake-secret", "revision": state["revision"]},
-            )
-            assert rejected.status_code == 422
-            for answer, next_text in (
-                ("운영팀이 중복 없이 배치 실패를 복구할 수 있다", "판단이 갈렸던"),
-                (
-                    "가상 회사의 팀에서 재처리 범위 의견이 갈렸고 운영 인력 한 명이 검증할 범위를 택했다",
-                    "공고 초안",
-                ),
-            ):
-                response = await client.post(
-                    f"/interviews/{interview_id}/messages",
-                    json={"text": answer, "revision": state["revision"]},
-                )
-                assert response.status_code == 200, response.text
-                state = response.json()
-                assert next_text in state["messages"][-1]["text"]
             assert state["stage"] == "jd_review" and "담당업무" in state["jd_text"]
-            assert "중복 없이" in state["team_context"]["expected_outcome_90_days"]
-            assert "운영 인력 한 명" in state["team_context"]["decision_situation"]
-            assert "가상 회사" not in state["team_context"]["decision_situation"]
             suggested = await client.post(
                 f"/interviews/{interview_id}/jd",
                 json={"text": state["jd_text"], "revision": state["revision"]},

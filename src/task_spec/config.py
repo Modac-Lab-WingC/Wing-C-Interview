@@ -10,8 +10,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from task_spec.delivery.target import SftpTarget
 
 
 class Settings(BaseSettings):
@@ -22,6 +24,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         frozen=True,
+        env_nested_delimiter="__",
     )
 
     # Postgres (task_db). URL 에 비밀번호가 들어 있으므로 SecretStr.
@@ -41,10 +44,37 @@ class Settings(BaseSettings):
     incidents_dir: Path = Path("incidents/public_v1")
     # 지원자 데이터 루트 (git 밖, 불변식 1)
     data_dir: Path
+    # 과제 전달 묶음 루트 (data/images/<build_id>/…, 이슈 #85). 지원자 데이터 볼륨과 나눠 두려면 따로 지정한다 —
+    # 비우면 <data_dir>/images. 수백 MB 이미지 파일이라 백업·보관 정책이 지원자 데이터와 다르다
+    images_dir: Path | None = None
+
+    @property
+    def images_root(self) -> Path:
+        return self.images_dir if self.images_dir is not None else self.data_dir / "images"
+
+    # SFTP 전달 대상 (이슈 #116). `SFTP_TARGETS__<이름>__HOST·PORT·USER·KEY_PATH·KNOWN_HOSTS·REMOTE_DIR` —
+    # 이름은 소문자로 읽힌다 (DB delivery_target.name 과 같게). 접속 정보는 DB 에 두지 않는다
+    sftp_targets: dict[str, SftpTarget] = Field(default_factory=dict)
+    # 역할 폴더 하나 보내는 시간 상한(초) — 묶음이 수백 MB
+    sftp_timeout_seconds: float = Field(default=1800.0, gt=0)
+    # 받는 쪽이 가져가는 전달 (/pull, docs/deploy.md 2-12). `PULL_TOKENS__<이름>=<토큰>` — 이름은 DB delivery_target.name 과
+    # 같게(소문자로 읽힘), 토큰이 그 대상의 역할 하나만 연다. 32자 이상 (예: `openssl rand -hex 32`)
+    pull_tokens: dict[str, SecretStr] = Field(default_factory=dict)
+
+    @field_validator("pull_tokens")
+    @classmethod
+    def _pull_tokens_long(cls, v: dict[str, SecretStr]) -> dict[str, SecretStr]:
+        short = sorted(k for k, t in v.items() if len(t.get_secret_value()) < 32)
+        if short:
+            raise ValueError(f"PULL_TOKENS 가 32자보다 짧음: {', '.join(short)}")
+        return v
 
     # 자기소개서 사용 여부 [확정: 2026-11-03 사용자 — 검증할 주장은 이력서에서만].
     # false 면 API 가 자기소개서를 저장하지 않고, 그래프도 처리하지 않는다 (개인정보 최소 처리).
     use_cover_letters: bool = False
+    # 공통 과제 기능 개발형 기본값 규칙 (spec/kind.py) [2026-11-06]. false 면 규칙이 feature 여도 이슈형으로 만든다 —
+    # 승인자가 수정 요청에서 기능형을 지정하는 것은 항상 된다. draft_feature_task 평가(설계 §9, PR-4) 통과 뒤 켠다
+    feature_task_default: bool = False
 
     # 업로드 (fastapi-service "업로드"): 파일 1개당 바이트 상한. 허용 형식은 api/uploads.py.
     upload_max_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
@@ -57,6 +87,9 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr
     opencode_api_key: SecretStr
     opencode_base_url: str
+    # 돌연변이 생성기(gen_variant — 빌드 관문 ⑩·손 시범 유효성)는 Gemini [2026-11-15 사용자]. 없으면 gemini: 모델 프롬프트 호출이 실패한다
+    gemini_api_key: SecretStr | None = None
+    gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     # 평가팀 전용 명세 API. 값이 없으면 API는 닫힌다.
     evaluation_service_token: SecretStr | None = None
     # LLM 요청 1건 제한 시간(초). 공통 과제 생성처럼 출력이 긴 호출은 120초를 넘는다 (2026-11-03 운영)

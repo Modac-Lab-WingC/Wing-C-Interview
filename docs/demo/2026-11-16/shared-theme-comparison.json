@@ -1,0 +1,71 @@
+[
+  {
+    "background": "rgb(255, 255, 255)",
+    "color": "rgb(27, 30, 35)",
+    "page": "채용 인터뷰 · 어드민",
+    "scheme": "light",
+    "tokens": {
+      "--accent": "#E8B05E",
+      "--accent-ink": "#855610",
+      "--accent-soft": "#FCF2E2",
+      "--bg": "#FFFFFF",
+      "--faint": "#8A929C",
+      "--ink": "#1B1E23",
+      "--line": "#E1E4E9",
+      "--muted": "#5B636E",
+      "--ok": "#1D7552",
+      "--ok-soft": "#E5F3EC",
+      "--on-accent": "#2B1C05",
+      "--risk": "#B42318",
+      "--risk-soft": "#FDEDEB",
+      "--sunk": "#F7F8F9",
+      "--surface": "#FFFFFF"
+    }
+  },
+  {
+    "background": "rgb(255, 255, 255)",
+    "color": "rgb(27, 30, 35)",
+    "page": "과제 명세 작업대",
+    "scheme": "light",
+    "tokens": {
+      "--accent": "#E8B05E",
+      "--accent-ink": "#855610",
+      "--accent-soft": "#FCF2E2",
+      "--bg": "#FFFFFF",
+      "--faint": "#8A929C",
+      "--ink": "#1B1E23",
+      "--line": "#E1E4E9",
+      "--muted": "#5B636E",
+      "--ok": "#1D7552",
+      "--ok-soft": "#E5F3EC",
+      "--on-accent": "#2B1C05",
+      "--risk": "#B42318",
+      "--risk-soft": "#FDEDEB",
+      "--sunk": "#F7F8F9",
+      "--surface": "#FFFFFF"
+    }
+  },
+  {
+    "background": "rgb(255, 255, 255)",
+    "color": "rgb(27, 30, 35)",
+    "page": "공통 과제 빌드",
+    "scheme": "light",
+    "tokens": {
+      "--accent": "#E8B05E",
+      "--accent-ink": "#855610",
+      "--accent-soft": "#FCF2E2",
+      "--bg": "#FFFFFF",
+      "--faint": "#8A929C",
+      "--ink": "#1B1E23",
+      "--line": "#E1E4E9",
+      "--muted": "#5B636E",
+      "--ok": "#1D7552",
+      "--ok-soft": "#E5F3EC",
+      "--on-accent": "#2B1C05",
+      "--risk": "#B42318",
+      "--risk-soft": "#FDEDEB",
+      "--sunk": "#F7F8F9",
+      "--surface": "#FFFFFF"
+    }
+  }
+]

@@ -7,28 +7,71 @@ import uuid
 from collections.abc import AsyncIterable
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from langgraph.types import Command
 
-from task_spec.api.deps import GraphDep, LauncherDep, OntologyDep, RunViewDep, SettingsDep
+from task_spec.api.deps import (
+    CommonStoreDep,
+    GraphDep,
+    LauncherDep,
+    OntologyDep,
+    RunViewDep,
+    SettingsDep,
+)
 from task_spec.api.errors import (
     ApprovalNotPending,
+    CommonTaskGone,
     ErrorResponse,
     PostingNotFound,
     RunNotFound,
     SpecNotFound,
 )
-from task_spec.api.run_view import load_run_view
-from task_spec.api.schemas import TERMINAL_STATUSES, RunAccepted, RunEvent, RunView
+from task_spec.api.run_view import list_runs, load_run_view
+from task_spec.api.schemas import (
+    TERMINAL_STATUSES,
+    RunAccepted,
+    RunEvent,
+    RunListItem,
+    RunStatus,
+    RunView,
+)
 from task_spec.api.uploads import store_uploads
 from task_spec.ontology.queries import posting_exists
+from task_spec.postings.company import PostingCompany, posting_companies
 from task_spec.postings.store import is_provisional
 from task_spec.schemas import ApprovalDecision, DocumentKind, RunInput, TaskSpec
 
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 _ERRORS = {404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}}
+
+
+@router.get("")
+async def get_runs(
+    request: Request,
+    graph: GraphDep,
+    launcher: LauncherDep,
+    ontology: OntologyDep,
+    status: Annotated[list[RunStatus] | None, Query()] = None,
+    company: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
+    limit: Annotated[int | None, Query(ge=1)] = None,
+) -> list[RunListItem]:
+    """최근에 시작한 실행부터, limit 이 없으면 전부. `status` 를 여러 번 주면 그 상태들만
+    (예: ?status=running&status=awaiting_approval). `company` 는 회사 id 또는 표기 — 같은 규칙(공백·법인 표기 빼기)으로 맞춘다."""
+    ctx = getattr(request.app.state, "postings", None)
+
+    async def companies(ids: set[str]) -> dict[str, PostingCompany]:
+        return await posting_companies(ids, ontology=ontology, store=ctx.store if ctx else None)
+
+    return await list_runs(
+        graph,
+        launcher,
+        limit=limit,
+        statuses=frozenset(status or ()),
+        companies=companies,
+        company=company,
+    )
 
 
 @router.post("", status_code=202, responses={413: {"model": ErrorResponse}})
@@ -113,9 +156,15 @@ async def approve_run(
     decision: ApprovalDecision,  # TODO(auth): reviewer 는 인증 전까지 요청 본문에서 받는다
     view: RunViewDep,
     launcher: LauncherDep,
+    common_store: CommonStoreDep,
 ) -> RunAccepted:
     if view.status != "awaiting_approval":
         raise ApprovalNotPending(f"승인 대기 상태가 아닙니다 (현재: {view.status})", run_id=run_id)
+    # 확정(finalize)은 명세가 가리키는 공통 과제 판을 승인한다 — 판이 없으면 실행이 실패하므로 승인 전에 막는다
+    if decision.status == "approved" and common_store is not None and view.spec is not None:
+        gone = await common_store.missing([r.common_id for r in view.spec.common_refs])
+        if gone:
+            raise CommonTaskGone(gone, run_id=run_id)
     launcher.launch(run_id, Command(resume=decision.model_dump(mode="json")))
     return RunAccepted(run_id=run_id, status="running")
 

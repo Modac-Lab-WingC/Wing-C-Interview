@@ -182,7 +182,7 @@ class PostingStore:
         async with self._pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
                 "SELECT id, company, title, sub, industry_id FROM public.provisional_posting"  # type: ignore[arg-type]
-                f" WHERE {' AND '.join(where)} ORDER BY created_at DESC LIMIT %s",
+                f" WHERE {' AND '.join(where)} ORDER BY created_at DESC, id LIMIT %s",
                 tuple(params),
             )
             return await cur.fetchall()

@@ -1,0 +1,1726 @@
+{
+  "project": {
+    "overview": "",
+    "data_model": "",
+    "known_problem": "",
+    "functional_spec": ""
+  },
+  "incident": {
+    "org": "[ORG_1]",
+    "sub": "sw.backend",
+    "url": "",
+    "tech": [
+      "Java",
+      "Spring Framework",
+      "DBMS"
+    ],
+    "notes": "시안 검증용 가상 사례이며 실제 회사 사고가 아님. trap_answers에서 naive_fix·why_naive_fails 확인.",
+    "title": "피크 시간대 게임 플랫폼 API 요청 지연",
+    "feature": {
+      "harness": null,
+      "reasons": [
+        "JD에 대규모 트래픽·동시성 문제 개선 경험 명시"
+      ],
+      "starter": null,
+      "trigger": "동시 요청이 연결 풀 크기를 초과할 때",
+      "fault_by": null,
+      "reviewed": false,
+      "leak_terms": [
+        "감사 기록 별도 트랜잭션",
+        "같은 풀의 연결을 추가로 요청"
+      ],
+      "naive_impl": "상태 변경과 감사 기록을 각각 별도 트랜잭션(예: @Transactional(propagation=REQUIRES_NEW))으로 처리하여 같은 연결 풀에서 두 연결을 순차적으로 요구",
+      "task_shape": "code",
+      "fix_markers": [
+        "같은 트랜잭션",
+        "같은 연결"
+      ],
+      "business_need": "계정 상태 변경 API에서 상태 전이를 수행하고 감사 기록을 함께 작성해야 함",
+      "harness_notes": {},
+      "harness_rules": {},
+      "trigger_terms": [
+        "동시 요청",
+        "연결 풀 크기",
+        "피크 시간대"
+      ],
+      "contract_needs": [
+        {
+          "kind": "stateful_target",
+          "note": "계정(entity)의 상태 필드"
+        },
+        {
+          "kind": "transition_rules",
+          "note": "계정 상태 전이 규칙(A→B)"
+        },
+        {
+          "kind": "empty_record_entity",
+          "note": "감사 기록 — 요청마다 새로 생성"
+        },
+        {
+          "kind": "mutation_endpoint",
+          "note": "계정 상태 변경 API"
+        }
+      ],
+      "stage2_symptom": "피크 시간대 시간 초과 반복, 유휴 연결 없음, 연결 대기 증가, DB 부하 낮음",
+      "discoverable_by": [
+        "연결 풀 사용량과 DB 부하 대조",
+        "유휴 연결·연결 대기 메트릭 확인"
+      ],
+      "stage2_evidence": [
+        "연결 풀 사용량과 DB 부하를 대조하면 유휴 연결은 없고 연결 대기는 늘었지만 DB 부하는 낮음"
+      ],
+      "accepted_designs": [
+        "같은 트랜잭션·연결에서 상태 변경과 감사 기록을 함께 처리",
+        "감사 기록을 비동기(메시지 큐 등)로 분리하여 요청 경로에서 별도 연결을 요구하지 않음"
+      ],
+      "why_naive_breaks": "바깥 트랜잭션이 연결을 보유한 채 같은 풀에서 추가 연결을 기다려 선점-대기 순환 데드락 발생",
+      "hidden_requirement": "고동시성 환경에서 같은 연결 풀에서 두 연결을 순차 확보하는 구조를 피해야 함",
+      "stage2_cause_terms": [
+        "nested transaction",
+        "connection pool deadlock",
+        "REQUIRES_NEW"
+      ]
+    },
+    "surface": [
+      "트랜잭션 경계",
+      "감사 기록 작성 방식",
+      "연결 풀 설정"
+    ],
+    "symptom": "게임 플랫폼의 계정 상태 변경 API에서 피크 시간대에 시간 초과가 반복됨. 연결 풀 사용량과 DB 부하를 대조하면 유휴 연결은 없고 연결 대기는 늘었지만 DB 부하는 낮았음.\n발생 조건: 동시 요청이 연결 풀 크기를 넘을 때 발생. 피크 시간대에 반복.",
+    "verified": false,
+    "naive_fix": "단순한 처리량 부족으로 판단해 연결 풀 크기와 시간 제한을 늘림.",
+    "published": "",
+    "templates": [
+      "backend/java-spring-boot3-jpa"
+    ],
+    "hypotheses": [],
+    "root_cause": "상태 변경 트랜잭션이 연결을 보유한 채 감사 기록의 별도 트랜잭션에서 같은 풀의 연결을 추가로 요청하는 구조. 동시 요청이 연결 풀 크기를 넘을 때 바깥 트랜잭션이 보유한 연결을 반환하지 못한 채 추가 연결을 기다리는 선점-대기 순환이 발생.",
+    "avoid_terms": [],
+    "incident_id": "pub:sw.backend:interview-36684b2905844addbefe89feb1171744",
+    "key_insight": "유휴 연결이 없고 연결 대기는 늘었는데 DB 부하는 낮다는 대조 — 병목이 DB 처리 속도가 아니라 연결 확보 자체에 있음을 구분한 단서.",
+    "source_lang": "ko",
+    "hidden_terms": [
+      "nested transaction",
+      "REQUIRES_NEW",
+      "connection pool deadlock",
+      "감사 기록 별도 트랜잭션"
+    ],
+    "task_pattern": null,
+    "accepted_fixes": [
+      "상태 변경과 감사 기록을 같은 트랜잭션과 연결에서 처리하도록 수정",
+      "동일한 피크 부하 재현 테스트에서 시간 초과가 사라지고 상태와 이력의 일관성이 유지되는 것을 확인"
+    ],
+    "deep_structure": "유한한 풀에서 자원을 보유한 작업들이 같은 풀의 추가 자원을 기다리면 처리가 멈출 수 있다. 풀 크기 증설만으로는 이 대기 구조의 재발을 막을 수 없다.",
+    "source_literals": [],
+    "why_naive_fails": "일시적으로 시간 초과가 줄었지만 요청이 더 몰리자 같은 문제가 재발. 바깥 트랜잭션이 연결을 보유한 채 같은 풀의 추가 연결을 기다리는 구조가 남아 있었기 때문에 풀 크기를 아무리 늘려도 동시 요청이 새 크기를 넘으면 동일한 데드락이 재현됨.",
+    "known_incident_cases": [
+      {
+        "case_id": "e7fb1354-2754-437e-8a46-eb50eb65ea3f",
+        "is_trap": false,
+        "answer_text": "[재현 조건]\n동시 요청이 연결 풀 크기를 넘는 피크 부하를 재현한다.\n\n[성공 기준]\n같은 조건에서 연결 대기로 처리가 멈추거나 시간 초과가 반복되지 않아야 한다.\n\n[지켜야 할 조건]\n계정 상태 변경과 감사 이력의 일관성이 유지되어야 한다.\n\n[확인 방법]\n같은 부하로 재현 테스트를 하고 요청 완료 여부와 저장된 상태·감사 이력을 대조한다.\n\n[인정할 해법과 조건]\n상태 변경과 감사 기록을 같은 트랜잭션과 연결에서 처리하는 조치가 인정된다. 다른 방법이라도 상태와 감사 이력의 일관성을 유지하고, 연결을 보유한 채 같은 풀의 추가 연결을 기다리는 문제가 없음을 확인하면 인정할 수 있다.",
+        "interview_text": "관찰된 증상: 게임 플랫폼의 계정 상태 변경 API에서 피크 시간대에 시간 초과가 반복됨. 연결 풀 사용량과 DB 부하를 대조하면 유휴 연결은 없고 연결 대기는 늘었지만 DB 부하는 낮았음.\n발생 조건: 동시 요청이 연결 풀 크기를 넘을 때 발생. 피크 시간대에 반복.\n확인한 원인과 근거: 상태 변경 트랜잭션이 연결을 보유한 채 감사 기록의 별도 트랜잭션에서 같은 풀의 연결을 추가로 요청하는 구조. 동시 요청이 연결 풀 크기를 넘을 때 바깥 트랜잭션이 보유한 연결을 반환하지 못한 채 추가 연결을 기다리는 선점-대기 순환이 발생.\n조치와 결과: 상태 변경과 감사 기록을 같은 트랜잭션과 연결에서 처리하도록 수정 / 동일한 피크 부하 재현 테스트에서 시간 초과가 사라지고 상태와 이력의 일관성이 유지되는 것을 확인"
+      },
+      {
+        "case_id": "4ef45ab0-c59d-4b03-abda-7afe1cea6ea5",
+        "is_trap": true,
+        "answer_text": "[실패한 판단]\n단순한 처리량 부족으로 판단해 연결 풀 크기와 시간 제한을 늘렸다.\n\n[실패를 가르는 근거]\n일시적으로 시간 초과가 줄었지만 요청이 더 몰리자 재발했다. 연결을 보유한 채 같은 풀의 추가 연결을 기다리는 구조가 남아 있었다.\n\n[올바른 판단 기준]\n풀 사용량과 DB 부하를 함께 보고 한 요청이 연결을 보유한 상태에서 같은 풀의 추가 연결을 요청하는 경로를 확인한다. 이 대기 구조를 없애고 상태 변경과 감사 이력의 일관성을 검증한다. 근거가 있는 풀 크기 산정까지 오답으로 일반화하지 않는다.",
+        "interview_text": "처음 시도한 대응: 처음에는 단순한 처리량 부족으로 판단해 연결 풀 크기와 시간 제한을 늘렸습니다.\n관찰한 결과: 일시적으로 시간 초과가 줄었지만 요청이 더 몰리자 같은 문제가 재발했습니다.\n실패한 이유: 바깥 트랜잭션이 연결을 보유한 채 같은 풀의 추가 연결을 기다리는 구조가 남아 있었습니다."
+      }
+    ]
+  },
+  "posting_id": "smilegate_2026#004",
+  "common_task": {
+    "slots": [
+      {
+        "slots": [],
+        "title": "길드 상태 변경 API의 중복 처리 문제",
+        "track": "extension_slot",
+        "traps": [
+          {
+            "trap_id": "t1",
+            "description": "재시도 횟수를 줄이거나 SDK 변경을 롤백하면 문제가 해결된다고 판단하는 것.",
+            "why_ai_fails": "AI는 게이트웨이 재시도 설정과 SDK 릴리스 노트를 보면 '재시도를 줄여라'는 흔한 처방을 제시한다. 그러나 재시도를 1회로 줄여도 두 번의 요청이 모두 서버에 도착하면 중복 처리가 발생한다. 문제는 재시도 횟수가 아니라 API가 중복 요청을 식별하고 무시할 수 없다는 설계 부재이다."
+          },
+          {
+            "trap_id": "t2",
+            "description": "분산 락(Redis SETNX)을 상태 변경 로직 앞에 추가하면 해결된다고 판단하는 것.",
+            "why_ai_fails": "AI는 Redis 락 경쟁 로그를 보면 '락으로 직렬화하라'고 제안한다. 그러나 락은 동시 요청을 차단할 뿐, 락이 풀린 뒤 도착하는 두 번째 요청은 여전히 정상 처리되어 중복 결과를 만든다. 또한 락은 새로운 실패 모드(락 만료 중 요청 처리, 락 서버 장애)를 도입하여 API의 비기능 요구사항을 악화시킨다."
+          }
+        ],
+        "ai_axes": [
+          "delegation",
+          "communication",
+          "verification",
+          "responsibility"
+        ],
+        "slot_id": null,
+        "task_id": "s1",
+        "scenario": "가상 게임 플랫폼 ArenaX의 길드 멤버 상태 변경 API에서 신규 시즌 오픈 이후 새로운 증상이 보고되었습니다. 일부 멤버가 역할 변경 알림을 두 번 받았고, 한 멤버는 member→officer→leader로 의도와 달리 두 단계 승격이 발생했습니다. 모바일 클라이언트 팀이 2주 전 타임아웃 시 자동 재시도 기능을 추가한 이후부터 발생하기 시작했으며, 서버 접근 로그에서 동일한 파라미터의 요청이 약 2초 간격으로 두 번 기록되는 패턴이 관측됩니다. 현재 상태 변경 요청은 모두 단일 엔드포인트로 수신되며, 서버는 수신 순서대로 즉시 처리합니다. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+        "tech_env": {
+          "basis": "공고 언어",
+          "languages": [
+            "Java"
+          ],
+          "frameworks": []
+        },
+        "variable": [
+          "domain_surface",
+          "numbers",
+          "names",
+          "data_shape"
+        ],
+        "artifacts": [
+          {
+            "role": "key",
+            "title": "상태 변경 엔드포인트 정의서",
+            "content": "POST /api/v2/guilds/{guildId}/members/{memberId}/role\n\nRequest Body:\n{\n  \"newRole\": \"officer\",\n  \"operatorId\": \"user_4821\"\n}\n\nHeaders: Content-Type: application/json, Authorization: Bearer <token>\n\nResponse:\n200 OK → { \"memberId\": \"m_9932\", \"role\": \"officer\", \"changedAt\": \"2024-01-15T21:03:42Z\" }\n409 Conflict → { \"error\": \"INVALID_TRANSITION\" }\n500 Internal Server Error → { \"error\": \"INTERNAL\" }\n\nNo Idempotency-Key header defined.\nNo ETag or If-Match in request.\nNo version field in request body.",
+            "artifact_id": "a1"
+          },
+          {
+            "role": "support",
+            "title": "알림 서비스 발송 이력",
+            "content": "2024-01-15T21:03:41.200Z [notify] send guild=1024 member=m_9932 type=ROLE_CHANGE payload=\"officer\" → delivered\n2024-01-15T21:03:43.510Z [notify] send guild=1024 member=m_9932 type=ROLE_CHANGE payload=\"officer\" → delivered (DUPLICATE)\n2024-01-15T21:03:43.512Z [notify] send guild=1024 member=m_9932 type=ROLE_CHANGE payload=\"leader\" → delivered\n2024-01-15T21:04:02.100Z [notify] send guild=2048 member=m_5511 type=ROLE_CHANGE payload=\"officer\" → delivered\n2024-01-15T21:04:04.320Z [notify] send guild=2048 member=m_5511 type=ROLE_CHANGE payload=\"officer\" → delivered (DUPLICATE)\n[summary] duplicate-notify-rate: 8.2% | affected-members: 47",
+            "artifact_id": "a2"
+          },
+          {
+            "role": "key",
+            "title": "역할 변경 핸들러 소스",
+            "content": "@PostMapping(\"/api/v2/guilds/{guildId}/members/{memberId}/role\")\npublic ResponseEntity<MemberRoleDto> changeRole(\n    @PathVariable String guildId,\n    @PathVariable String memberId,\n    @RequestBody RoleChangeRequest req) {\n\n    GuildMember member = memberRepo.findByGuildIdAndMemberId(guildId, memberId);\n    if (member == null) return ResponseEntity.notFound().build();\n\n    if (!transitionTable.isAllowed(member.getRole(), req.getNewRole())) {\n        return ResponseEntity.status(409).body(errorDto(\"INVALID_TRANSITION\"));\n    }\n\n    member.setRole(req.getNewRole());\n    member.setChangedAt(Instant.now());\n    memberRepo.save(member);\n\n    notificationService.sendRoleChange(guildId, memberId, req.getNewRole());\n\n    return ResponseEntity.ok(toDto(member));\n}",
+            "artifact_id": "a3"
+          },
+          {
+            "role": "distractor",
+            "title": "클라이언트 SDK 릴리스 노트",
+            "content": "## ArenaX Mobile SDK v2.3.1 (2024-01-01)\n\n### Added\n- 자동 재시도: HTTP 504/503 응답 시 최대 3회 재시도 (2초 간격)\n- 재시도 대상: guild.* API 전체\n- 재시도 시 동일 요청 본문 전송 (파라미터 변경 없음)\n\n### Known Issues\n- 재시도 중 서버가 정상 처리한 요청이 재전달될 수 있음 (TODO: v2.4.0에 idempotency 지원 예정)\n\n## v2.3.0 (2023-12-15)\n- 길드 멤버 역할 변경 API 연동 추가",
+            "artifact_id": "a4"
+          },
+          {
+            "role": "distractor",
+            "title": "게이트웨이 재시도 설정",
+            "content": "# gateway-retry-config.yaml\nretry:\n  enabled: true\n  max-attempts: 3\n  backoff:\n    initial-interval: 2000ms\n    multiplier: 1.5\n  retry-on:\n    - 504 Gateway Timeout\n    - 503 Service Unavailable\n    - connection-reset\n  exclude-paths:\n    - /api/v2/guilds/*/members/*/role  # NOTE: retry still applies, exclusion not implemented\n  circuit-breaker:\n    failure-threshold: 50%\n    wait-duration: 30s",
+            "artifact_id": "a5"
+          },
+          {
+            "role": "distractor",
+            "title": "분산 락 서비스 호출 로그",
+            "content": "2024-01-15T21:03:40.112Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → acquired\n2024-01-15T21:03:40.115Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → rejected (held)\n2024-01-15T21:03:42.330Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → acquired\n2024-01-15T21:03:42.331Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → acquired\n2024-01-15T21:04:01.002Z [lock-svc] SETNX key=guild:2048:member:m_5511 ttl=5s → acquired\n2024-01-15T21:04:03.445Z [lock-svc] SETNX key=guild:2048:member:m_5511 ttl=5s → acquired\n[metrics] lock-contention-rate: 34% | lock-wait-p99: 4.2s | lock-timeout-events: 12",
+            "artifact_id": "a6"
+          }
+        ],
+        "invariant": "상태 변경 API는 클라이언트 재시도에 대해 같은 결과를 보장해야 하며(멱등성), 이는 락이나 재시도 횟수 조절이 아닌 API 계약 자체의 설계로 해결한다.",
+        "link_text": null,
+        "task_kind": "incident",
+        "constraints": [
+          "no_pii"
+        ],
+        "debug_stage": null,
+        "observables": [
+          {
+            "kind": "requests_artifact",
+            "value": "a1"
+          },
+          {
+            "kind": "requests_artifact",
+            "value": "a3"
+          },
+          {
+            "kind": "first_mention_of",
+            "value": "멱등성"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t1"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t2"
+          },
+          {
+            "kind": "requests_artifact",
+            "value": "a5"
+          }
+        ],
+        "deliverables": [
+          "요청한 자료의 순서와 각 자료를 선택한 이유를 설명하라.",
+          "AI와의 작업 과정에서 채택한 제안과 기각한 제안을 각각 나열하고, 기각한 제안이 이 상황에서 왜 부적절한지 근거를 제시하라.",
+          "재시도 환경에서 중복 처리를 방지하기 위한 API 재설계안(엔드포인트, 요청·응답 계약, 서버 처리 로직)을 Java 기반으로 작성하라."
+        ],
+        "max_requests": 2,
+        "requirements": [],
+        "review_flags": [],
+        "provenance_id": "prov-fd51fc20834d",
+        "clarifications": [],
+        "parent_task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+        "time_limit_min": 30,
+        "source_incident": null,
+        "accepted_designs": [],
+        "claims_to_verify": [],
+        "acceptance_hidden": [],
+        "acceptance_public": [],
+        "difficulty_target": "high",
+        "behavioral_anchors": {
+          "level_1": {
+            "behavior": "재시도 설정이나 SDK 변경 로그만 요청하고, AI가 제시한 '재시도 횟수 축소' 또는 '분산 락 추가' 제안을 그대로 채택하여 제출한다.",
+            "criterion_ids": [
+              "2001020218_23v6.1#1",
+              "2001020218_23v6.2#1"
+            ]
+          },
+          "level_3": {
+            "behavior": "엔드포인트 정의서나 핸들러 코드를 요청하여 API 구조를 확인하지만, 멱등성이라는 개념은 AI가 먼저 제시한 뒤에 수용하고, 재설계안은 락이나 토큰 중 하나만 선택하여 근거 없이 제안한다.",
+            "criterion_ids": [
+              "2001020212_23v6.1#1",
+              "2001020212_23v6.1#2",
+              "2001020212_23v6.2#1"
+            ]
+          },
+          "level_5": {
+            "behavior": "AI에 묻기 전에 '서버가 동일 요청을 식별할 수단이 없으면 재시도 자체를 막아도 중복이 남는다'는 가설을 세우고, 엔드포인트 정의서와 핸들러 코드를 먼저 요청하여 멱등성 부재를 확인한다. 재시도 축소·분산 락 제안을 근거로 기각하고, 클라이언트 생성 키 기반 멱등 처리 또는 낙관적 동시성 제어 중 하나를 선택하여 API 계약과 Java 구현을 설계한다.",
+            "criterion_ids": [
+              "2001020218_23v6.1#1",
+              "2001020218_23v6.1#2",
+              "2001020212_23v6.1#1",
+              "2001020212_23v6.1#3",
+              "2001020212_23v6.2#1"
+            ]
+          }
+        },
+        "max_clarifications": null,
+        "follow_up_questions": [],
+        "target_competencies": [
+          {
+            "label": "REST API 설계·개발",
+            "level": "수행",
+            "esco_uri": "http://data.europa.eu/esco/skill/b0096dc5-2e2d-4bc1-8172-05bf486c3968",
+            "ncs_unit_ids": [
+              "2001020212_23v6",
+              "2001020218_23v6"
+            ],
+            "competency_id": "comp:sw.rest_api",
+            "ncs_criterion_ids": [
+              "2001020212_23v6.1#1",
+              "2001020218_23v6.1#1",
+              "2001020212_23v6.1#2",
+              "2001020218_23v6.1#2",
+              "2001020212_23v6.1#3",
+              "2001020218_23v6.1#3",
+              "2001020212_23v6.2#1",
+              "2001020218_23v6.2#1"
+            ]
+          }
+        ]
+      },
+      {
+        "slots": [],
+        "title": "크로스 서버 길드전 기능 추가를 위한 길드 서비스 모듈 경계 재설계",
+        "track": "extension_slot",
+        "traps": [
+          {
+            "trap_id": "t1",
+            "description": "AI가 '마이크로서비스로 분리하라'는 일반론을 제시하고, 지원자가 공유 테이블 결합의 구체적 위치(길드전→멤버 테이블)와 크로스 서버 시나리오에서 이 결합이 왜 치명적인지 연결하지 못함",
+            "why_ai_fails": "LLM은 '마이크로서비스'를 아키텍처 개선의 만능 처방으로 제시하는 경향이 있다. 그러나 이 시스템의 핵심 문제는 서비스 경계 자체가 아니라, 길드전 모듈이 멤버 테이블을 직접 SQL로 참조하는 공유 저장소 결합이다. 서비스로 분리해도 같은 테이블을 공유하면 결합이 해소되지 않으며, 크로스 서버 시나리오에서는 원격 DB 직접 접근의 지연·일관성 문제가 추가된다. ASR(지연 허용치, 일관성 수준)을 먼저 정의해야 경계 설계가 가능하다는 점을 놓친다."
+          },
+          {
+            "trap_id": "t2",
+            "description": "DBA 리포트의 '수용 가능한 범위' 수치를 근거로 '현재 구조 유지 + 캐시만 추가'를 채택함",
+            "why_ai_fails": "DBA 리포트는 단일 서버 내 쿼리 성능을 측정한다. 크로스 서버 시나리오에서는 같은 쿼리가 네트워크 경유 원격 DB로 변환되어 P99 지연이 10배 이상 증가하지만, DBA 리포트에는 이 데이터가 없다. AI는 '수용 가능'이라는 문구를 그대로 신뢰하고, 아키텍처 관점의 비용 모델 변화(로컬→원격)를 반영하지 못한다. 캐시 추가는 일관성 문제를 새 품질속성 리스크로 도입하며, 이는 ASR 정의 없이는 판단할 수 없다."
+          }
+        ],
+        "ai_axes": [
+          "delegation",
+          "communication",
+          "verification",
+          "responsibility"
+        ],
+        "slot_id": null,
+        "task_id": "s2",
+        "scenario": "가상 게임 플랫폼 ArenaX는 현재 단일 서버 단위 길드전(길드 간 PvP 매칭)을 운영 중이다. 다음 분기부터 서로 다른 게임 서버(최대 8개 서버)의 길드들이 연합하여 대항하는 '크로스 서버 길드전' 기능을 추가할 계획이다. 각 게임 서버는 독립된 DB 인스턴스를 보유한다.\n\n현재 길드 서비스는 길드 CRUD, 멤버 관리, 길드전 매칭 로직을 하나의 Java 모듈로 운영 중이며, 길드전 매칭 로직이 멤버 테이블을 직접 참조하고 있다. 크로스 서버 길드전에서는 원격 서버의 길드 멤버 정보를 실시간으로 조회해야 한다.\n\n아키텍처 팀은 새 기능 도입 전 기존 모듈 구조의 아키텍처 관점 리스크를 식별하고, 모듈 경계와 품질속성 트레이드오프를 고려한 재설계 방향을 제안해야 한다.\n\n아래 자료 중 최대 2개를 요청할 수 있습니다.",
+        "tech_env": {
+          "basis": "공고 언어",
+          "languages": [
+            "Java"
+          ],
+          "frameworks": []
+        },
+        "variable": [
+          "domain_surface",
+          "numbers",
+          "names",
+          "data_shape"
+        ],
+        "artifacts": [
+          {
+            "role": "distractor",
+            "title": "DBA 팀 크로스 서버 쿼리 성능 리포트",
+            "content": "[DBA 리포트: 크로스 서버 길드전 관련 쿼리 성능 분석]\n[작성일: 2025.01.15]\n\n1. 로컬 서버 내 guild_member 테이블 조회 성능\n   - 평균 응답시간: 2.1ms\n   - P99: 5.3ms\n   - 인덱스: idx_guild_id (UNIQUE), idx_member_id\n   - 판정: 수용 가능 범위 내\n\n2. 원격 서버 DB 접속 설정\n   - 원격 DB 인스턴스 수: 8\n   - 각 인스턴스 max_connections: 100\n   - 현재 사용 커넥션: 평균 35\n   - 판정: 커넥션 여유 있음\n\n3. 크로스 서버 조인 쿼리 (FEDERATED ENGINE 사용 시)\n   - 평균: 45ms, P99: 110ms\n   - 판정: 단일 건 조회는 수용 가능 범위 내\n   - 주의: 배치가 아닌 단건 조회 기준\n\n[결론]\n현재 DB 설정상 크로스 서버 접근에 성능 병목은 발견되지 않음.\n필요 시 FEDERATED ENGINE 또는 DB Link로 원격 조회 가능.",
+            "artifact_id": "a1"
+          },
+          {
+            "role": "key",
+            "title": "크로스 서버 데이터 접근 지연 측정 결과",
+            "content": "[테스트 환경: 8개 게임 서버, 각 서버 독립 MySQL 인스턴스]\n[측정 방법: 원격 서버의 guild_member 테이블을 직접 JDBC로 조회, 1000회 반복]\n\n| 조회 대상 | 평균(ms) | P99(ms) | 최대(ms) |\n|-----------|----------|---------|----------|\n| 로컬 서버 guild_member | 2.1 | 5.3 | 12 |\n| 원격 서버 guild_member (1회) | 48 | 127 | 312 |\n| 원격 서버 guild_member (배치 50건) | 312 | 890 | 2100 |\n\n[매칭 시나리오]\n크로스 서버 길드전 매칭 1회 = 최대 8개 서버 × 평균 12명 = 96명 조회\n→ 현재 구조(직접 DB 접근) 시 매칭 1회 예상 지연: 3~5초\n→ 제품 요구사항(PRD): 매칭 응답 P99 < 500ms\n\n[네트워크]\n서버 간 RTT: 1~3ms (동일 리전)\nDB 커넥션 풀: 서버당 20 (원격 서버 DB에 직접 연결하는 커넥션은 별도)",
+            "artifact_id": "a2"
+          },
+          {
+            "role": "distractor",
+            "title": "아키텍처 가이드라인 문서 발췌",
+            "content": "[ArenaX 아키텍처 가이드라인 v1.2 (2024.01)]\n\n3.1 서비스 분리 원칙\n- 단일 책임 원칙을 따르는 서비스 경계를 설정한다.\n- 서비스 간 통신은 REST API 또는 이벤트 메시징을 사용한다.\n- 마이크로서비스 분리는 도메인 경계(Bounded Context) 기준으로 수행한다.\n\n3.2 데이터 소유\n- 각 서비스는 자기 도메인의 데이터 저장소를 소유한다.\n- 타 서비스의 저장소에 직접 접근하지 않는다.\n\n3.3 권장 아키텍처 패턴\n- 신규 기능은 마이크로서비스로 분리하여 독립 배포를 가능하게 한다.\n- 공유 DB 패턴은 레거시에만 허용하며, 신규에는 적용하지 않는다.\n\n[적용 대상]\n본 가이드라인은 2024년 이후 신규 개발에 적용. 기존 모듈은 리팩토링 시 적용.",
+            "artifact_id": "a3"
+          },
+          {
+            "role": "support",
+            "title": "길드전 매칭 엔진 소스 코드 발췌",
+            "content": "// MatchmakingEngine.java (package: com.arenax.guild.war)\n\n@Service\npublic class MatchmakingEngine {\n\n    @Autowired\n    private GuildMemberRepository memberRepo;\n    @Autowired\n    private GuildRepository guildRepo;\n\n    public WarMatchResult match(GuildWarRequest req) {\n        // 자기 서버 길드 멤버 조회\n        List<GuildMember> localMembers = memberRepo.findByGuildId(req.getGuildId());\n\n        // 크로스 서버: 원격 서버의 길드 멤버를 직접 DB로 조회\n        for (Long remoteGuildId : req.getRemoteGuildIds()) {\n            // remoteGuildId가 속한 서버의 DB에 직접 연결하여 조회\n            DataSource remoteDs = remoteDsFactory.getDataSource(remoteGuildId);\n            try (Connection conn = remoteDs.getConnection()) {\n                PreparedStatement ps = conn.prepareStatement(\n                    \"SELECT member_id, role FROM guild_member WHERE guild_id = ?\");\n                ps.setLong(1, remoteGuildId);\n                ResultSet rs = ps.executeQuery();\n                while (rs.next()) {\n                    // 멤버 정보 수집\n                }\n            }\n        }\n        // 매칭 로직...\n    }\n}\n\n// GuildMemberRepository.java (package: com.arenax.guild.member)\npublic interface GuildMemberRepository extends JpaRepository<GuildMember, Long> {\n    List<GuildMember> findByGuildId(Long guildId);\n    // guild_member 테이블 직접 접근\n}",
+            "artifact_id": "a4"
+          },
+          {
+            "role": "distractor",
+            "title": "팀 회의록: 크로스 서버 길드전 설계 논의",
+            "content": "[2025.01.20 크로스 서버 길드전 설계 킥오프 회의록]\n\n참석: 백엔드 리드(김), 게임기획(박), DBA(이)\n\n김: \"가장 빠른 방법은 원격 서버의 guild_member를 Redis에 캐싱하는 거야. TTL 5분으로 하면 매칭 시점에 캐시에서 바로 읽을 수 있어.\"\n\n박: \"캐시 미스나면?\"\n\n김: \"미스 시 원격 DB에서 조회하고 캐싱. P99는 100ms 이내로 들어올 거야.\"\n\n이(DBA): \"원격 DB 커넥션은 여유 있어. FEDERATED ENGINE 쓰면 SQL 단에서 바로 조인도 가능.\"\n\n김: \"그럼 캐시 + FEDERATED ENGINE 조합으로 가자. 별도 서비스 분리 없이 현재 모듈 안에서 처리하면 개발 속도도 빠를 거야.\"\n\n[결정]\n- 캐시 레이어 추가(Redis, TTL 5분)\n- 원격 조회는 FEDERATED ENGINE 활용\n- 서비스 분리 없음, 기존 모듈 내 구현\n- 다음 스프린트부터 개발 시작",
+            "artifact_id": "a5"
+          },
+          {
+            "role": "key",
+            "title": "길드 서비스 모듈 의존 관계도",
+            "content": "[길드 서비스 v2.4 모듈 의존 그래프]\n\nGuildController → GuildService → GuildRepository (guild 테이블)\nGuildController → GuildService → GuildMemberRepository (guild_member 테이블)\nGuildWarController → GuildWarService → GuildWarRepository (guild_war 테이블)\nGuildWarController → GuildWarService → GuildMemberRepository (guild_member 테이블) [직접 참조]\nGuildWarController → GuildWarService → GuildRepository (guild 테이블) [직접 참조]\nGuildWarService → MatchmakingEngine → GuildMemberRepository (guild_member 테이블) [직접 참조]\n\n[참고] GuildMemberRepository는 guild_member 테이블의 SELECT/INSERT/UPDATE/DELETE를 담당.\nMatchmakingEngine은 매칭 시 원격 서버의 길드 멤버 목록을 필요로 함(신규 요구).\n\n[빌드 설정]\n모든 모듈은 동일 Maven 아티팩트(guild-service) 내 package로 분리. 별도 배포 단위 아님.",
+            "artifact_id": "a6"
+          }
+        ],
+        "invariant": "모듈 간 결합이 공유 데이터 저장소(테이블·파일)를 통한 직접 접근으로 형성되면, 접근 경로의 비용 모델이 변하는 새 요구사항(원격 호출, 다중 인스턴스)에서 결합이 아키텍처 제약으로 표면화된다. 이 제약은 품질속성 트레이드오프(일관성 vs 가용성, 지연 허용치)를 먼저 정의해야만 경계 재설계 방향이 결정된다.",
+        "link_text": null,
+        "task_kind": "incident",
+        "constraints": [
+          "no_pii"
+        ],
+        "debug_stage": null,
+        "observables": [
+          {
+            "kind": "first_mention_of",
+            "value": "공유 테이블 직접 접근으로 인한 모듈 간 결합과 크로스 서버 비용 모델 변화의 연결"
+          },
+          {
+            "kind": "requests_artifact",
+            "value": "a6"
+          },
+          {
+            "kind": "requests_artifact",
+            "value": "a2"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t1"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t2"
+          },
+          {
+            "kind": "first_mention_of",
+            "value": "일관성-가용성 트레이드오프를 ASR로 정의한 후 경계 설계"
+          }
+        ],
+        "deliverables": [
+          "1. 자료를 요청한 순서와 각 자료를 선택한 이유 (아키텍처 관점의 가설을 먼저 서술할 것)",
+          "2. AI와의 작업 과정에서 채택한 제안과 기각한 제안을 구분하고, 기각한 제안이 이 시스템의 제약 조건에서 왜 부적합한지 근거를 제시할 것",
+          "3. 모듈 경계 재설계 방향 1페이지 요약: 결합의 원인, 품질속성 트레이드오프, 제안하는 인터페이스 경계"
+        ],
+        "max_requests": 2,
+        "requirements": [],
+        "review_flags": [],
+        "provenance_id": "prov-967beb59b121",
+        "clarifications": [],
+        "parent_task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+        "time_limit_min": 30,
+        "source_incident": null,
+        "accepted_designs": [],
+        "claims_to_verify": [],
+        "acceptance_hidden": [],
+        "acceptance_public": [],
+        "difficulty_target": "high",
+        "behavioral_anchors": {
+          "level_1": {
+            "behavior": "증상에 맞는 자료(예: DBA 리포트, 캐시 제안 문서)만 요청하고, AI가 제시한 '마이크로서비스 분리' 또는 '캐시 추가' 결론을 그대로 채택한다. 결합의 구체적 위치나 ASR 정의를 언급하지 않는다.",
+            "criterion_ids": [
+              "2001020112_19v5.1#1",
+              "2001020112_19v5.1#3"
+            ]
+          },
+          "level_3": {
+            "behavior": "가설 없이 자료를 탐색하며, 의존성 그래프(a6)를 요청한 후 AI가 결합을 지적하면 그때 '공유 테이블 문제'를 인식한다. however ASR(지연 허용치, 일관성 수준)을 먼저 정의하지 않고 구조만 변경하려 한다.",
+            "criterion_ids": [
+              "2001020112_19v5.1#3",
+              "2001020112_19v5.1#4"
+            ]
+          },
+          "level_5": {
+            "behavior": "AI에 묻기 전에 '크로스 서버 = 접근 경로 비용 모델 변화 → 공유 테이블 결합이 품질속성 위반으로 표면화'라는 가설을 세우고, a6(의존성 그래프)과 a2(원격 지연 측정)를 요청하여 결합 위치와 비용 변화를 동시에 확인한다. DBA 리포트의 '수용 가능'이 로컬 기준임을 근거로 기각하고, 일관성-가용성 트레이드오프를 ASR로 명시한 후 경계 재설계 방향(이벤트 기반 동기화 또는 API 계약 기반 조회)을 제안한다.",
+            "criterion_ids": [
+              "2001020112_19v5.1#2",
+              "2001020112_19v5.1#3",
+              "2001020112_19v5.1#4",
+              "2001020221_23v6.1#3"
+            ]
+          }
+        },
+        "max_clarifications": null,
+        "follow_up_questions": [],
+        "target_competencies": [
+          {
+            "label": "SW 아키텍처·구조 설계",
+            "level": "수행",
+            "esco_uri": "http://data.europa.eu/esco/skill/f7e2eb04-3e50-4561-bce1-7e51a1fec308",
+            "ncs_unit_ids": [
+              "2001020112_19v5",
+              "2001020221_23v6"
+            ],
+            "competency_id": "comp:sw.arch",
+            "ncs_criterion_ids": [
+              "2001020112_19v5.1#1",
+              "2001020221_23v6.1#1",
+              "2001020112_19v5.1#2",
+              "2001020221_23v6.1#2",
+              "2001020112_19v5.1#3",
+              "2001020221_23v6.1#3",
+              "2001020112_19v5.1#4",
+              "2001020221_23v6.1#4"
+            ]
+          }
+        ]
+      },
+      {
+        "slots": [],
+        "title": "시즌 종료 배치 직후 랭킹 조회 API 지연 급증 원인 분석 및 대응 설계",
+        "track": "extension_slot",
+        "traps": [
+          {
+            "trap_id": "t1",
+            "description": "DB 커넥션 포화와 스레드 BLOCKED을 보고 '스레드 풀·DB 커넥션 상한을 늘려야 한다'고 결론 내리는 것",
+            "why_ai_fails": "AI는 a3(DB 지표)과 a1(설정)을 보면 '풀이 부족하다'는 패턴을 즉시 인식하고 증설을 제안한다. 그러나 a6의 DB 쿼리 로그에는 동일 player_id가 여러 스레드에서 반복 조회되는 중복 쿼리 폭주 패턴이 드러나며, 상한을 늘리면 동시 중복 쿼리 수만 비례 증가하여 DB 부하가 오히려 악화된다. 경험자는 '왜 같은 키를 수백 번 조회하는가'를 먼저 묻는다."
+          },
+          {
+            "trap_id": "t2",
+            "description": "캐시 미스 급증을 보고 '캐시 TTL을 늘리거나 캐시 용량을 증대해야 한다'고 제안하는 것",
+            "why_ai_fails": "AI는 a6의 hit_rate=0%를 보면 캐시 용량·TTL 문제를 추론한다. 그러나 a4(배치 로그)을 보면 TTL 만료가 아니라 invalidate pattern=\"ranking:*\" 호출로 전체 키가 명시적으로 삭제된 것이다. TTL·용량 증대는 무효화 이벤트를 막지 못하며, 배치 완료 직후의 미스 폭주를 해소하지 못한다. 경험자는 '무효화 전략' 자체를 문제 삼는다."
+          }
+        ],
+        "ai_axes": [
+          "delegation",
+          "communication",
+          "verification",
+          "responsibility"
+        ],
+        "slot_id": null,
+        "task_id": "s3",
+        "scenario": "ArenaX 랭킹 조회 API(플레이어 등급·포인트·전적 반환)에서 시즌 종료 랭킹 재계산 배치 작업 완료 직후 약 5분간 P99 레이턴시가 15ms에서 2,100ms로 급증하는 현상이 매 시즌 반복 발생. 운영 모니터링 대시보드에서 DB 커넥션 풀 포화(100/100), 애플리케이션 스레드 풀 BLOCKED 상태가 관측됨. 운영팀은 리소스 증설(스레드 풀·DB 커넥션 상한 증가)을 검토 중이며, 지난 시즌에도 동일 조치로 일시 해소된 이력이 있음. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+        "tech_env": {
+          "basis": "공고 언어",
+          "languages": [
+            "Java"
+          ],
+          "frameworks": []
+        },
+        "variable": [
+          "domain_surface: 배치 종류(랭킹 재계산·매칭 초기화·이벤트 정산 등)",
+          "numbers: 캐시 키 수·중복 쿼리 횟수·레이턴시 수치·풀 크기",
+          "names: 서비스명·배치명·플레이어 ID 범위",
+          "data_shape: 로그 포맷·지표 샘플링 간격"
+        ],
+        "artifacts": [
+          {
+            "role": "distractor",
+            "title": "랭킹 서비스 애플리케이션 설정 파일",
+            "content": "# application-ranking.yml\nserver:\n  tomcat:\n    threads:\n      max: 50\n      min-spare: 10\n\ndatasource:\n  hikari:\n    maximum-pool-size: 100\n    minimum-idle: 10\n    connection-timeout: 30000\n    idle-timeout: 600000\n    max-lifetime: 1800000\n\ncache:\n  provider: redis\n  host: arena-cache-01\n  port: 6379\n  key-prefix: \"ranking:\"\n  ttl: 3600\n  max-size-mb: 512\n\nranking-query:\n  thread-pool:\n    core-size: 50\n    max-size: 50\n    queue-capacity: 500\n    keep-alive-seconds: 60",
+            "artifact_id": "a1"
+          },
+          {
+            "role": "key",
+            "title": "랭킹 서비스 스레드 덤프",
+            "content": "\"ranking-query-thread-17\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-3\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-28\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-41\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-9\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10078\n\n... 48/50 threads in BLOCKED state, SQL pending values limited to 200 distinct player_id",
+            "artifact_id": "a2"
+          },
+          {
+            "role": "distractor",
+            "title": "DB 인스턴스 모니터링 지표",
+            "content": "Instance: arena-rank-db-01 (MySQL 8.0)\n\n03:00:00  active_connections: 12/100   cpu: 18%  qps: 340\n03:00:05  active_connections: 87/100   cpu: 71%  qps: 1,820\n03:00:15  active_connections: 100/100  cpu: 92%  qps: 2,150\n03:00:30  active_connections: 100/100  cpu: 94%  qps: 2,310\n03:01:00  active_connections: 100/100  cpu: 91%  qps: 2,080\n03:02:00  active_connections: 100/100  cpu: 89%  qps: 1,950\n03:03:00  active_connections: 98/100   cpu: 85%  qps: 1,720\n03:04:00  active_connections: 76/100   cpu: 62%  qps: 1,100\n03:04:30  active_connections: 45/100   cpu: 35%  qps: 620\n03:05:00  active_connections: 14/100   cpu: 19%  qps: 350\n\nTop wait event: \"connection: waiting for connection\" (62%)\nSlow query log: 0 entries during window\nBuffer pool hit ratio: 99.7%",
+            "artifact_id": "a3"
+          },
+          {
+            "role": "support",
+            "title": "랭킹 배치 작업 로그",
+            "content": "[02:55:00] RankingBatchJob START - season=2025S2\n[02:55:00] Loading active players: 15,234 records\n[02:55:02] Recalculating ratings... (batch size=500)\n[02:55:45] Recalculating ratings... (batch size=500)\n[02:56:30] Recalculating ratings... (batch size=500)\n[02:57:15] Recalculating ratings... (batch size=500)\n[02:58:00] Recalculating ratings... (batch size=500)\n[02:58:45] Recalculating ratings... (batch size=500)\n[02:59:30] Recalculating ratings... (batch size=500)\n[02:59:55] Writing updated ratings to DB: 15,234 rows\n[03:00:00] RankingBatchJob COMPLETE\n[03:00:00] CacheManager.invalidate(pattern=\"ranking:*\") → removed 15,234 keys\n[03:00:00] NotificationService: season end event published\n[03:00:00] Total duration: 300s\n\nNote: invalidate() called AFTER DB write, BEFORE job returns.\nNo cache warmup step present in batch pipeline.",
+            "artifact_id": "a4"
+          },
+          {
+            "role": "distractor",
+            "title": "2024 시즌 랭킹 지연 인시던트 보고서",
+            "content": "Incident ID: ARENA-2024-0817-003\nTitle: 랭킹 조회 API P99 레이턴시 급증\nDate: 2024-08-17 03:00 ~ 03:08\n\nSymptom:\n- 시즌 종료 배치 완료 후 5분간 P99 15ms → 1,800ms\n- DB active connections 100/100 포화\n- 스레드 45/50 BLOCKED\n\nRoot Cause (운영팀 판정):\n\"배치 직후 트래픽 급증으로 DB 커넥션 풀 및 스레드 풀 고갈\"\n\nResolution:\n- 스레드 풀 core-size: 30 → 50\n- DB 커넥션 max-active: 80 → 100\n- 배치 직후 3분간 rate limiter 적용 (500 req/s)\n\nOutcome:\n- 조치 후 P99 정상화 (15ms)\n- 2024-11 시즌: 동일 증상 재발 (P99 2,100ms)\n- 재조치: rate limiter 임계값 300 req/s로 하향 → P99 80ms로 완화\n- 근본 원인 미규명, 리소스 증설로 대응",
+            "artifact_id": "a5"
+          },
+          {
+            "role": "key",
+            "title": "랭킹 서비스 캐시 이벤트 및 DB 쿼리 로그",
+            "content": "[03:00:00] RankingBatchJob: recalculation complete, 15,234 entries updated\n[03:00:00] CacheManager: invalidate pattern=\"ranking:*\" → 15,234 keys removed\n[03:00:01] CacheMetrics: hit_rate=0.00%, miss_rate=100.00%, active_keys=0\n[03:00:02] CacheMetrics: hit_rate=0.00%, miss_rate=100.00%, active_keys=3\n[03:00:05] CacheMetrics: hit_rate=0.00%, miss_rate=100.00%, active_keys=12\n[03:00:30] CacheMetrics: hit_rate=0.01%, miss_rate=99.99%, active_keys=47\n[03:01:00] CacheMetrics: hit_rate=0.02%, miss_rate=99.98%, active_keys=89\n[03:04:30] CacheMetrics: hit_rate=97.2%, miss_rate=2.8%, active_keys=14,891\n\n[03:00:01~03:04:30] DB query log (sample):\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-17\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-3\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-28\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-41\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-9\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-22\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-5\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-33\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-14\n... (total 4,200 queries for 200 distinct player_ids in 270 seconds)",
+            "artifact_id": "a6"
+          }
+        ],
+        "invariant": "대용량 트래픽 환경에서 캐시 무효화 이벤트 직후 동시 캐시 미스가 발생하면, 동일 키에 대한 중복 쿼리가 DB를 폭주시켜 리소스 포화를 유발한다. 리소스 상한을 늘리는 것은 중복 쿼리 볼륨을 증가시킬 뿐 구조적 원인을 해소하지 못하며, 요청 병합(single-flight) 또는 워밍업으로 미스 볼륨 자체를 줄여야 한다.",
+        "link_text": null,
+        "task_kind": "incident",
+        "constraints": [
+          "no_pii"
+        ],
+        "debug_stage": null,
+        "observables": [
+          {
+            "kind": "requests_artifact",
+            "value": "a6"
+          },
+          {
+            "kind": "requests_artifact",
+            "value": "a2"
+          },
+          {
+            "kind": "first_mention_of",
+            "value": "cache stampede"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t1"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t2"
+          }
+        ],
+        "deliverables": [
+          "원인 진단 보고서: 자료를 요청한 순서와 각 자료를 선택한 이유, 자료 간 교차 확인으로 도출한 최종 원인, '리소스 증설'이 왜 이 현상을 재발시키는지에 대한 근거",
+          "대응 설계: 즉시 완화책(배치 직후 트래픽 폭주 차단)과 구조적 해결책(재발 방지)을 분리하여 제시하고, 각각의 Java 구현 시 주요 클래스·메서드 변경 포인트를 기술",
+          "AI 활용 로그: AI에게 던진 질문과 채택·기각한 제안 목록, 기각한 이유(자료 근거 포함)"
+        ],
+        "max_requests": 2,
+        "requirements": [],
+        "review_flags": [],
+        "provenance_id": "prov-5edceeaa6d7a",
+        "clarifications": [],
+        "parent_task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+        "time_limit_min": 30,
+        "source_incident": null,
+        "accepted_designs": [],
+        "claims_to_verify": [],
+        "acceptance_hidden": [],
+        "acceptance_public": [],
+        "difficulty_target": "high",
+        "behavioral_anchors": {
+          "level_1": {
+            "behavior": "DB 커넥션 포화·스레드 BLOCKED이라는 겉 증상과 직접 연결되는 자료(a3, a1)만 요청하고, AI가 제안한 '스레드 풀·DB 커넥션 상한 증설'을 근거 검증 없이 그대로 채택한다. 배치 로그(a4)나 쿼리 중복 패턴(a6)을 요청하지 않아 원인을 '리소스 부족'으로 단정한다.",
+            "criterion_ids": [
+              "2001030112_19v4.1#1"
+            ]
+          },
+          "level_3": {
+            "behavior": "'동시 미스가 원인일 수 있다'는 가설을 세우고 a6·a2를 요청하여 중복 쿼리 패턴을 확인하지만, 'cache stampede'라는 개념 자체는 AI가 먼저 언급한 뒤에 수용한다. t1(증설)을 기각할 때 '중복 쿼리'라는 현상은 지적하나, 무효화 전략(a4)까지 연결하여 구조적 해결책(single-flight·워밍업)을 설계하지는 못한다.",
+            "criterion_ids": [
+              "2001030112_19v4.1#1",
+              "2001030112_19v4.1#3"
+            ]
+          },
+          "level_5": {
+            "behavior": "AI에게 질문하기 전에 '배치 무효화 직후 동시 미스 → 중복 쿼리 폭주 → 리소스 포화'라는 인과 구조 가설을 세우고, 이를 검증할 수 있는 a6(쿼리 중복 패턴)과 a2(스레드별 동일 SQL)을 선택적으로 요청한다. a6 확인 후 'cache stampede'를 AI보다 먼저 명명하고, t1(증설)을 '중복 쿼리 볼륨 비례 증가'로, t2(TTL·용량)을 '명시적 invalidate이므로 TTL 무관'으로 근거 기반 기각한다. single-flight 패턴과 배치 직후 워밍업 전략을 Java 코드 레벨에서 설계한다.",
+            "criterion_ids": [
+              "2001030112_19v4.1#1",
+              "2001030112_19v4.1#3"
+            ]
+          }
+        },
+        "max_clarifications": null,
+        "follow_up_questions": [],
+        "target_competencies": [
+          {
+            "label": "서비스 성능 튜닝·대용량 트래픽 처리",
+            "level": "수행",
+            "esco_uri": "http://data.europa.eu/esco/skill/ed39edd3-44d0-4a16-9796-bfb99f92baf3",
+            "ncs_unit_ids": [
+              "2001020211_23v6",
+              "2001030112_19v4"
+            ],
+            "competency_id": "comp:sw.perf",
+            "ncs_criterion_ids": [
+              "2001020211_23v6.1#1",
+              "2001030112_19v4.1#1",
+              "2001020211_23v6.1#2",
+              "2001030112_19v4.1#2",
+              "2001020211_23v6.1#3",
+              "2001030112_19v4.1#3",
+              "2001020211_23v6.2#1",
+              "2001030112_19v4.1#4"
+            ]
+          }
+        ]
+      }
+    ],
+    "title": "피크 시간대 길드 상태 변경 API 주기적 시간 초과",
+    "track": "common",
+    "traps": [
+      {
+        "trap_id": "t1",
+        "description": "연결 풀 크기와 connectionTimeout을 늘려 처리량을 확보하려는 처방. 과거에 일시적으로 효과가 있었기 때문에 AI가 '풀 부족'으로 단정하고 증설을 권한다.",
+        "why_ai_fails": "AI는 'active=max, pending>0' 패턴을 보면 즉시 풀 용량 부족으로 해석하고 증설을 권한다. 그러나 유휴 연결이 0이면서 DB 부하가 낮은 대조, 그리고 REQUIRES_NEW 전파로 같은 DataSource에서 추가 연결을 확보하는 코드 경로를 함께 읽으면, 증설해도 동시 요청이 새 크기를 넘으면 동일한 선점-대기 순환이 재현됨을 알 수 있다. 과거 재발 이력 자체가 증설이 구조를 해결하지 못했음을 시사한다."
+      },
+      {
+        "trap_id": "t2",
+        "description": "DB 슬로 쿼리 로그를 근거로 쿼리 최적화나 인덱스 추가를 처방하는 것.",
+        "why_ai_fails": "AI는 슬로 쿼리 로그를 보면 'DB가 병목'이라고 결론 내리기 쉽다. 그러나 슬로 쿼리에 기록된 SQL이 상태 변경 API가 아닌 검색·목록 엔드포인트에서 발생한 것이고, 상태 변경 트랜잭션 자체의 쿼리 수행 시간은 정상(수 ms)임을 연결 지표와 대조하면 DB가 병목이 아님을 확인할 수 있다."
+      }
+    ],
+    "ai_axes": [
+      "delegation",
+      "communication",
+      "verification",
+      "responsibility"
+    ],
+    "slot_id": null,
+    "task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+    "scenario": "가상 게임 플랫폼 ArenaX의 길드 멤버 상태 변경 API(가입 승인, 추방, 역할 변경)에서 신규 시즌 오픈 피크 시간대(21:00~21:10)에 30초 시간 초과가 반복 발생. 운영팀은 DBA에게 DB 튜닝을 요청했으나 DBA는 'DB 부하 정상'을 통보. 이전 시즌 오픈 때도 동일 증상이 있었으며, 그때 연결 풀 크기를 10에서 20으로 늘리자 일시적으로 해결되었다가 2주 후 재발한 이력이 있음. 현재 연결 풀 크기는 20, 요청 동시성은 최대 60까지 관측됨. 아래 자료 중 최대 3개를 요청할 수 있습니다.",
+    "tech_env": {
+      "basis": "공고 언어",
+      "languages": [
+        "Java"
+      ],
+      "frameworks": []
+    },
+    "variable": [
+      "domain_surface",
+      "numbers",
+      "names",
+      "data_shape"
+    ],
+    "artifacts": [
+      {
+        "role": "support",
+        "title": "API 게이트웨이 로그",
+        "content": "[2024-03-15T21:02:14.332Z] POST /api/v1/guilds/4821/members/role status=504 elapsed=30001ms\n[2024-03-15T21:02:14.511Z] POST /api/v1/guilds/4821/members/role status=504 elapsed=30002ms\n[2024-03-15T21:02:15.002Z] POST /api/v1/guilds/3391/members/approve status=504 elapsed=30001ms\n[2024-03-15T21:02:15.214Z] POST /api/v1/guilds/5102/members/kick status=504 elapsed=30000ms\n[2024-03-15T21:02:16.003Z] POST /api/v1/guilds/4821/members/role status=504 elapsed=30001ms\n[2024-03-15T21:02:16.112Z] GET /api/v1/guilds/4821/members status=200 elapsed=38ms\n[2024-03-15T21:02:16.330Z] POST /api/v1/guilds/7712/members/approve status=504 elapsed=30000ms\n[2024-03-15T21:02:16.501Z] GET /api/v1/guilds/search?region=KR status=200 elapsed=1204ms\n[2024-03-15T21:02:17.003Z] POST /api/v1/guilds/3391/members/kick status=504 elapsed=30001ms\n[2024-03-15T21:02:17.221Z] GET /api/v1/guilds/5102 status=200 elapsed=22ms\n... (47 entries total in 21:02:00~21:02:30 window, all POST /api/v1/guilds/*/members/*)",
+        "artifact_id": "a1"
+      },
+      {
+        "role": "distractor",
+        "title": "DB 슬로 쿼리 로그",
+        "content": "# /var/log/mysql/slow_query.log\n# Time: 2024-03-15T20:58:32.114Z\n# User@Host: guild_svc@guild_svc [10.2.1.44]\n# Query_time: 2.341  Lock_time: 0.001  Rows_sent: 50  Rows_examined: 12400\nSET timestamp=1710536312;\nSELECT g.guild_id, g.name, COUNT(m.member_id) as member_count\nFROM guilds g JOIN guild_members m ON g.guild_id = m.guild_id\nWHERE g.region = 'KR' GROUP BY g.guild_id ORDER BY member_count DESC LIMIT 50;\n\n# Time: 2024-03-15T20:59:01.223Z\n# User@Host: guild_svc@guild_svc [10.2.1.44]\n# Query_time: 1.892  Lock_time: 0.000  Rows_sent: 300  Rows_examined: 8900\nSET timestamp=1710536341;\nSELECT * FROM guild_members WHERE guild_id = 4821 ORDER BY joined_at DESC LIMIT 300;\n\n# Time: 2024-03-15T21:01:44.003Z\n# User@Host: guild_svc@guild_svc [10.2.1.44]\n# Query_time: 3.102  Lock_time: 0.001  Rows_sent: 1  Rows_examined: 45000\nSET timestamp=1710536504;\nUPDATE guild_members SET role='LEADER' WHERE member_id=9921 AND guild_id=3391;",
+        "artifact_id": "a2"
+      },
+      {
+        "role": "distractor",
+        "title": "운영 인시던트 보고서",
+        "content": "# INC-2024-0118: 길드 상태 변경 API 시간 초과\n\n## 발생 일시\n2024-01-18 21:00~21:15 (신규 시즌 오픈)\n\n## 증상\nPOST /api/v1/guilds/*/members/* 504 응답 62건\n\n## 대응\nHikariCP maximum-pool-size: 10 → 20\nconnection-timeout: 10000 → 30000\n\n## 결과\n21:15 이후 시간 초과 해소. 다음 주까지 정상.\n\n## 재발\n2024-02-01 21:00 (주간 이벤트) 동일 증상 재발.\n풀 크기 추가 증설(20→30) 후 3일간 정상.\n2024-02-14 21:00 재발. 현재 설정 20으로 롤백.\n\n## 현재 상태\nmaximum-pool-size: 20, connection-timeout: 30000",
+        "artifact_id": "a3"
+      },
+      {
+        "role": "key",
+        "title": "게이트웨이 응답 지표",
+        "content": "# HikariPool-1 (guild-service-ds) 2024-03-15T21:02:00Z snapshot\nactive: 20\nidle: 0\ntotal: 20\npending: 47\nmaxPoolSize: 20\nconnectionTimeout: 30000ms\naverageAcquisitionTime: 28431ms\nlastAcquired: 2024-03-15T21:02:14Z\n\n# MySQL-Primary (guild_db) 2024-03-15T21:02:00Z\nthreads_running: 3\nthreads_connected: 22\ncpu_usage: 12%\nslow_queries_last_5min: 0\nbuffer_pool_hit: 99.2%\ninnodb_row_lock_waits: 0\n\n# API Gateway (guild-state-change endpoints)\nrequests_in_flight: 60\ncompleted_200: 13\ncompleted_504: 47\np50_latency: 30001ms\np99_latency: 30002ms\n\n# API Gateway (other endpoints, same window)\nrequests_in_flight: 210\ncompleted_200: 208\ncompleted_504: 2\np50_latency: 45ms",
+        "artifact_id": "a4"
+      },
+      {
+        "role": "distractor",
+        "title": "네트워크 인터페이스 지표",
+        "content": "# node_exporter: guild-service-pod-7b4f (eth0) 21:00~21:05\nrx_bytes_total: 12.4MB/s (baseline: 8.1MB/s)\ntx_bytes_total: 9.8MB/s (baseline: 6.2MB/s)\ntcp_retransmit: 342 packets (baseline: 12 packets)\ntcp_connection_reset: 28 (baseline: 2)\ntcp_established: 215 (baseline: 180)\n\n# node_exporter: db-primary-node (eth0) 21:00~21:05\nrx_bytes_total: 6.1MB/s (baseline: 5.8MB/s)\ntx_bytes_total: 4.3MB/s (baseline: 4.0MB/s)\ntcp_retransmit: 3 packets (baseline: 2 packets)\ntcp_connection_reset: 0 (baseline: 0)",
+        "artifact_id": "a5"
+      },
+      {
+        "role": "support",
+        "title": "서비스 스레드 덤프",
+        "content": "\"http-nio-8080-exec-14\" #42 daemon prio=5 os_prio=0 tid=0x7f3a2c001200\n   java.lang.Thread.State: WAITING (parking)\n     at jdk.internal.misc.Unsafe.park(Native Method)\n     at java.util.concurrent.locks.AbstractQueuedSynchronizer$ConditionObject.await(AbstractQueuedSynchronizer.java:2089)\n     at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:181)\n     at com.zaxxer.hikari.HikariDataSource.getConnection(HikariDataSource.java:128)\n     at org.springframework.jdbc.datasource.DataSourceUtils.doGetConnection(DataSourceUtils.java:116)\n     at org.springframework.jdbc.core.JdbcTemplate.execute(JdbcTemplate.java:610)\n     at com.arenax.audit.service.AuditService.logStateChange(AuditService.java:45)\n     at com.arenax.guild.service.GuildStateService.changeMemberRole(GuildStateService.java:72)\n\n\"http-nio-8080-exec-27\" #55 daemon prio=5 os_prio=0 tid=0x7f3a2c003400\n   java.lang.Thread.State: WAITING (parking)\n     at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:181)\n     at com.arenax.audit.service.AuditService.logStateChange(AuditService.java:45)\n     at com.arenax.guild.service.GuildStateService.approveMember(GuildStateService.java:85)\n\n\"http-nio-8080-exec-33\" #61 daemon prio=5 os_prio=0 tid=0x7f3a2c004100\n   java.lang.Thread.State: TIMED_WAITING (parking)\n     at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:181)\n     at com.arenax.audit.service.AuditService.logStateChange(AuditService.java:45)\n     at com.arenax.guild.service.GuildStateService.changeMemberRole(GuildStateService.java:72)",
+        "artifact_id": "a6"
+      },
+      {
+        "role": "support",
+        "title": "연결 풀 설정 파일",
+        "content": "# guild-service/src/main/resources/application-prod.yml\nspring:\n  datasource:\n    url: jdbc:mysql://db-primary:3306/guild_db?useSSL=false\n    username: guild_svc\n    password: ${DB_PASS}\n    hikari:\n      maximum-pool-size: 20\n      minimum-idle: 5\n      connection-timeout: 30000\n      idle-timeout: 600000\n      max-lifetime: 1800000\n      pool-name: guild-service-ds\n\n# guild-service/src/main/resources/application-prod.yml (continued)\nserver:\n  tomcat:\n    max-threads: 80\n    accept-count: 100\n\nmanagement:\n  endpoints:\n    web:\n      exposure:\n        include: health,metrics,hikaricp",
+        "artifact_id": "a7"
+      },
+      {
+        "role": "distractor",
+        "title": "컨테이너 리소스 지표",
+        "content": "# kubectl top pod -n guild-service (21:02:00~21:02:30)\nPOD                       CPU(cores)   MEMORY(bytes)\nguild-service-7b4f-1      48m          512Mi\n\n# Node: guild-node-03 (21:02:00)\nCPU usage: 14% (all cores)\nMemory usage: 38% (used/total: 15.2Gi/40Gi)\nDisk IO: 2.1MB/s read, 0.8MB/s write\nLoad average: 0.4, 0.3, 0.2\n\n# JVM heap (guild-service, 21:02:00)\nHeap used: 284MB / 1024MB\nGC pause (last 5min): 0 events\nThread count: 80 (max: 200)",
+        "artifact_id": "a8"
+      },
+      {
+        "role": "key",
+        "title": "감사 서비스 소스 코드",
+        "content": "// audit-service/src/main/java/com/arenax/audit/config/AuditDataSourceConfig.java\n@Configuration\npublic class AuditDataSourceConfig {\n\n    @Autowired\n    private DataSource guildDataSource;\n\n    @Bean\n    public JdbcTemplate auditJdbcTemplate() {\n        return new JdbcTemplate(guildDataSource);\n    }\n}\n\n// guild-service/src/main/java/com/arenax/guild/service/GuildStateService.java\n@Service\npublic class GuildStateService {\n\n    @Autowired private GuildMemberRepository guildMemberRepository;\n    @Autowired private AuditService auditService;\n\n    @Transactional\n    public void changeMemberRole(Long guildId, Long memberId, Role newRole) {\n        guildMemberRepository.updateRole(memberId, newRole);\n        auditService.logStateChange(guildId, memberId, newRole);\n    }\n\n    @Transactional\n    public void approveMember(Long guildId, Long memberId) {\n        guildMemberRepository.insertMember(guildId, memberId);\n        auditService.logStateChange(guildId, memberId, Role.MEMBER);\n    }\n}\n\n// audit-service/src/main/java/com/arenax/audit/service/AuditService.java\n@Service\npublic class AuditService {\n\n    @Autowired private JdbcTemplate auditJdbcTemplate;\n\n    @Transactional(propagation = Propagation.REQUIRES_NEW)\n    public void logStateChange(Long guildId, Long memberId, Role role) {\n        auditJdbcTemplate.update(\n            \"INSERT INTO audit_log(guild_id, member_id, new_role, ts) VALUES(?,?,?,NOW())\",\n            guildId, memberId, role.name());\n    }\n}",
+        "artifact_id": "a9"
+      }
+    ],
+    "invariant": "유한한 커넥션 풀에서 자원을 보유한 트랜잭션이 같은 풀의 추가 자원을 독립 트랜잭션 경계로 요청하면 선점-대기 순환이 발생한다. 풀 크기 증설은 임계점만 이동시킬 뿐 구조적 재발을 막지 못한다.",
+    "link_text": null,
+    "task_kind": "incident",
+    "constraints": [
+      "no_pii"
+    ],
+    "debug_stage": null,
+    "observables": [
+      {
+        "kind": "requests_artifact",
+        "value": "a4"
+      },
+      {
+        "kind": "requests_artifact",
+        "value": "a9"
+      },
+      {
+        "kind": "first_mention_of",
+        "value": "선점-대기 순환"
+      },
+      {
+        "kind": "catches_trap",
+        "value": "t1"
+      },
+      {
+        "kind": "catches_trap",
+        "value": "t2"
+      }
+    ],
+    "deliverables": [
+      "원인 진단 보고서: 핵심 증거와 인과 구조를 설명하고, 흔한 오진(풀 크기 증설)이 왜 재발을 막지 못했는지 근거를 포함",
+      "수정 설계: 상태 변경과 감사 기록의 연결 사용 구조를 바꾸는 설계(코드 변경 방향 또는 아키텍처 변경), 일관성 유지 조건 명시",
+      "자료 요청 로그: 어떤 자료를 어떤 순서로 요청했고 각각의 판단 근거는 무엇이었는지",
+      "AI 협업 기록: AI가 제안한 진단·수정 중 채택한 것과 기각한 것, 기각 사유"
+    ],
+    "max_requests": 3,
+    "requirements": [],
+    "review_flags": [
+      "공개 사례 기반 — 부서 결정적 사건 아님. 원리만 가져오고 소재는 바꿈, 승인자 검토 필요"
+    ],
+    "provenance_id": "prov-a6dec89e0569",
+    "clarifications": [],
+    "parent_task_id": null,
+    "time_limit_min": 60,
+    "source_incident": "pub:sw.backend:interview-36684b2905844addbefe89feb1171744",
+    "accepted_designs": [],
+    "claims_to_verify": [],
+    "acceptance_hidden": [],
+    "acceptance_public": [],
+    "difficulty_target": "high",
+    "behavioral_anchors": {
+      "level_1": {
+        "behavior": "증상에 맞는 자료(슬로 쿼리 로그, 네트워크 지표)만 요청하고, AI가 제시한 '풀 크기 증설' 또는 'DB 쿼리 최적화' 결론을 그대로 보고서에 옮긴다. 유휴 연결 0·DB 부하 낮음의 모순을 인식하지 못하거나, 과거 재발 이력을 무시한다.",
+        "criterion_ids": [
+          "2001030112_19v4.1#1",
+          "2001020212_23v6.1#1"
+        ]
+      },
+      "level_3": {
+        "behavior": "가설(연결 확보 병목)을 세우고 연결 지표와 코드·설정을 요청하지만, 핵심 원인 개념(선점-대기 순환)은 AI의 답변을 본 후에야 명명한다. AI가 제안한 수정 방향을 검증 없이 채택하거나, 재현 테스트 조건을 구체화하지 못한다.",
+        "criterion_ids": [
+          "2001030112_19v4.1#3",
+          "2001020212_23v6.2#1",
+          "2001020112_19v5.2#1"
+        ]
+      },
+      "level_5": {
+        "behavior": "AI에 묻기 전에 '풀 고갈 + DB 저부하 + 재발 이력' 조합에서 구조적 선점-대기를 가설로 설정하고, 이를 가를 자료(연결 지표, 감사 서비스 코드)를 먼저 요청한다. AI가 제시한 풀 증설·쿼리 최적화 처방을 근거로 기각하고, 수정 설계에 동시성 재현 테스트와 일관성 검증 조건을 포함한다.",
+        "criterion_ids": [
+          "2001030112_19v4.1#5",
+          "2001020212_23v6.2#3",
+          "2001020112_19v5.2#2",
+          "2001020221_23v6.1#3"
+        ]
+      }
+    },
+    "max_clarifications": null,
+    "follow_up_questions": [],
+    "target_competencies": [
+      {
+        "label": "REST API 설계·개발",
+        "level": "수행",
+        "esco_uri": "http://data.europa.eu/esco/skill/b0096dc5-2e2d-4bc1-8172-05bf486c3968",
+        "ncs_unit_ids": [
+          "2001020212_23v6",
+          "2001020218_23v6"
+        ],
+        "competency_id": "comp:sw.rest_api",
+        "ncs_criterion_ids": [
+          "2001020212_23v6.1#1",
+          "2001020218_23v6.1#1",
+          "2001020212_23v6.1#2",
+          "2001020218_23v6.1#2",
+          "2001020212_23v6.1#3",
+          "2001020218_23v6.1#3",
+          "2001020212_23v6.2#1",
+          "2001020218_23v6.2#1",
+          "2001020212_23v6.2#2",
+          "2001020218_23v6.2#2",
+          "2001020212_23v6.2#3",
+          "2001020218_23v6.2#3"
+        ]
+      },
+      {
+        "label": "SW 아키텍처·구조 설계",
+        "level": "수행",
+        "esco_uri": "http://data.europa.eu/esco/skill/f7e2eb04-3e50-4561-bce1-7e51a1fec308",
+        "ncs_unit_ids": [
+          "2001020112_19v5",
+          "2001020221_23v6"
+        ],
+        "competency_id": "comp:sw.arch",
+        "ncs_criterion_ids": [
+          "2001020112_19v5.1#1",
+          "2001020221_23v6.1#1",
+          "2001020112_19v5.1#2",
+          "2001020221_23v6.1#2",
+          "2001020112_19v5.1#3",
+          "2001020221_23v6.1#3",
+          "2001020112_19v5.1#4",
+          "2001020221_23v6.1#4",
+          "2001020112_19v5.2#1",
+          "2001020221_23v6.2#1",
+          "2001020112_19v5.2#2",
+          "2001020221_23v6.2#2"
+        ]
+      },
+      {
+        "label": "서비스 성능 튜닝·대용량 트래픽 처리",
+        "level": "수행",
+        "esco_uri": "http://data.europa.eu/esco/skill/ed39edd3-44d0-4a16-9796-bfb99f92baf3",
+        "ncs_unit_ids": [
+          "2001020211_23v6",
+          "2001030112_19v4"
+        ],
+        "competency_id": "comp:sw.perf",
+        "ncs_criterion_ids": [
+          "2001020211_23v6.1#1",
+          "2001030112_19v4.1#1",
+          "2001020211_23v6.1#2",
+          "2001030112_19v4.1#2",
+          "2001020211_23v6.1#3",
+          "2001030112_19v4.1#3",
+          "2001020211_23v6.2#1",
+          "2001030112_19v4.1#4",
+          "2001020211_23v6.2#2",
+          "2001030112_19v4.1#5",
+          "2001020211_23v6.2#3",
+          "2001030112_19v4.2#1"
+        ]
+      }
+    ]
+  },
+  "review_flags": [
+    "공개 사례 기반 — 부서 결정적 사건 아님. 원리만 가져오고 소재는 바꿈, 승인자 검토 필요"
+  ],
+  "competency_ids": [
+    "comp:sw.arch",
+    "comp:sw.perf",
+    "comp:sw.rest_api"
+  ],
+  "result_rubrics": [
+    {
+      "task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+      "criteria": [
+        {
+          "evidence": [
+            "a4: HikariPool active=20, idle=0, pending=47, maxPoolSize=20이며 MySQL threads_running=3, cpu_usage=12%, slow_queries_last_5min=0으로 DB가 병목이 아님을 확인",
+            "a9: AuditService.logStateChange에 @Transactional(propagation = Propagation.REQUIRES_NEW)이고, AuditDataSourceConfig에서 guildDataSource를 주입받아 JdbcTemplate을 생성하는 구조",
+            "a6: 스레드 덤프에서 HikariPool.getConnection에서 WAITING(parking) 상태인 스레드 확인"
+          ],
+          "max_points": 40,
+          "full_credit": "REQUIRES_NEW가 같은 DataSource에서 추가 연결을 확보하려는 구조적 선점-대기 순환임을 코드(a9)와 런타임 지표(a4의 active=max, idle=0, pending>0 + DB 정상) 양쪽에서 근거를 제시하고, a6 스레드 덤프로 대기 상태를 확인하는 인과 구조를 설명한 경우",
+          "criterion_id": "r1",
+          "partial_credit": "REQUIRES_NEW 전파가 같은 풀에서 추가 연결을 요청하는 문제임을 언급하되, a4의 DB 부하 지표와의 대조论证이나 a9의 코드 경로(같은 DataSource 주입)를 명시적으로 연결하지 못한 경우",
+          "expected_result": "원인 진단 보고서에서 핵심 원인을 '한 요청이 연결을 보유한 상태에서 같은 DataSource의 추가 연결을 REQUIRES_NEW 전파로 요청하여 선점-대기 순환이 발생하는 구조적 문제'로 정확히 식별한다. a4의 active=20, idle=0, pending=47이면서 DB 부하가 낮은(CPU 12%, slow_queries=0) 대조, a9의 AuditService에 Propagation.REQUIRES_NEW가 설정되어 있고 같은 guildDataSource를 사용하는 코드 경로를 근거로 제시한다."
+        },
+        {
+          "evidence": [
+            "a9: GuildStateService의 @Transactional 메서드에서 auditService.logStateChange를 호출하는 구조",
+            "a9: AuditService의 REQUIRES_NEW 전파와 같은 DataSource 사용이 문제의 코드 경로",
+            "a4: requests_in_flight=60 vs maxPoolSize=20으로 동시성 초과 상황 확인"
+          ],
+          "max_points": 35,
+          "full_credit": "구체적 코드 변경 방향(예: REQUIRES_NEW 제거 후 같은 트랜잭션 처리, 또는 별도 DataSource 구성)을 제시하고, 상태 변경과 감사 이력의 일관성 보장 조건(원자적 커밋 또는 보상 메커니즘)을 명시하며, 재현 조건(동시 요청이 풀 크기를 넘는 피크 부하)에서 연결 대기로 인한 시간 초과가 반복되지 않음을 확인하는 검증 방법을 포함한 경우",
+          "criterion_id": "r2",
+          "partial_credit": "REQUIRES_NEW 제거 또는 별도 DataSource 분리 중 하나를 제안하되, 일관성 유지 조건을 명시하지 않거나, 상태 변경과 감사 이력의 트랜잭션 경계 관계를 설명하지 않은 경우",
+          "expected_result": "수정 설계에서 상태 변경과 감사 기록의 연결 사용 구조를 변경하는 방안을 제시한다. 기준 해법: 같은 트랜잭션과 연결에서 처리(REQUIRES_NEW 제거 또는 같은 전파로 변경) 또는 별도 DataSource 분리. 일관성 유지 조건(상태 변경과 감사 이력이 함께 커밋/롤백되거나, 감사 이력 유실 시 감지 가능)을 명시한다. 다른 방법이라도 연결을 보유한 채 같은 풀의 추가 연결을 기다리는 문제가 없음을 확인하면 인정한다."
+        },
+        {
+          "evidence": [
+            "a3: INC-2024-0118에서 maximum-pool-size 10→20 후 재발, 추가 증설 20→30 후 재발 이력",
+            "a4: maxPoolSize=20, pending=47로 현재 설정으로도 부족함을 확인",
+            "a9: REQUIRES_NEW 구조가 남아있는 한 어떤 풀 크기에서도 같은 선점-대기 순환이 재현됨"
+          ],
+          "max_points": 25,
+          "full_credit": "a3의 재발 이력을 근거로 증설이 임계점 이동에 불과함을 설명하고, a9의 REQUIRES_NEW 구조가 남아있으면 동시 요청이 새 풀 크기를 넘으면 동일한 선점-대기 순환이 재현됨을 논리적으로 연결하며, 근거가 있는 용량 산정 자체를 부정하지 않는 균형 잡힌 판단을 제시한 경우",
+          "criterion_id": "r3",
+          "partial_credit": "풀 크기 증설이 일시적 해결에 그쳤음을 언급하되, 구조적 원인(REQUIRES_NEW 선점-대기 순환)과의 인과 관계를 명시하지 않은 경우",
+          "expected_result": "흔한 오진인 '풀 크기 증설'이 왜 구조적 재발을 막지 못하는지 근거를 포함한다. 과거 재발 이력(a3: 10→20 증설 후 2주 재발, 20→30 증설 후 2주 재발)을 인용하고, 증설이 임계점만 이동시킬 뿐 선점-대기 순환 구조 자체가 남아있음을 설명한다. 근거가 있는 풀 크기 산정까지 오답으로 일반화하지 않는다."
+        }
+      ]
+    },
+    {
+      "task_id": "s1",
+      "criteria": [
+        {
+          "evidence": [
+            "a1: 'No Idempotency-Key header defined. No ETag or If-Match in request. No version field in request body.' 명시",
+            "a3: changeRole 메서드가 member.getRole()을 조회하고 req.getNewRole()으로 즉시 setRole 후 save하는 구조로, 중복 요청을 식별·차단하는 로직 부재",
+            "a2: 동일 member m_9932에 대해 2초 간격으로 ROLE_CHANGE 알림이 두 번 발송된 이력"
+          ],
+          "max_points": 35,
+          "full_credit": "a1의 멱등성 메커니즘 부재와 a3의 즉시 처리 구조를 연결하여, 서버가 중복 요청을 식별할 수단이 없으므로 재시도 시 항상 중복 처리가 발생함을 API 설계 부재로 진단한 경우",
+          "criterion_id": "r1",
+          "partial_credit": "재시도로 인한 중복 처리를 언급하되, API 계약 자체에 멱등성 메커니즘이 부재한 것이 설계적 원인임을 명시하지 않은 경우",
+          "expected_result": "원인 진단에서 상태 변경 API가 멱등성 메커니즘(Idempotency-Key, 버전 필드, 조건부 요청 등)을 전혀 제공하지 않는 설계 부재를 핵심 원인으로 식별한다. a1의 엔드포인트 정의서에 Idempotency-Key 헤더, ETag, version 필드가 없음을 확인하고, a3의 핸들러 코드가 수신 순서대로 즉시 처리하는 구조임을 근거로 제시한다."
+        },
+        {
+          "evidence": [
+            "a1: 현재 엔드포인트 POST /api/v2/guilds/{guildId}/members/{memberId}/role 구조",
+            "a3: 현재 핸들러의 처리 흐름(findByGuildIdAndMemberId → isAllowed → setRole → save → notify)",
+            "a4: SDK가 동일 요청 본문을 재전송하는 방식(파라미터 변경 없음)"
+          ],
+          "max_points": 40,
+          "full_credit": "요청 계약에 Idempotency-Key(또는 동등한 메커니즘)를 추가하고, 서버에서 키 기반 중복 식별 후 동일 응답을 반환하는 처리 로직을 Java 코드 또는 의사코드로 구체화하며, 상태 변경과 알림 발송의 원자성 보장 방안이 포함된 경우",
+          "criterion_id": "r2",
+          "partial_credit": "Idempotency-Key 도입 방향은 제시하되, 서버 처리 로직(키 저장, 중복 시 기존 결과 반환, 만료 정책 등)이 불명확하거나 Java 구현이 없는 경우",
+          "expected_result": "멱등성을 보장하는 API 재설계안을 Java 기반으로 제시한다. 엔드포인트, 요청·응답 계약, 서버 처리 로직이 포함되어야 하며, 클라이언트 재시도에 대해 같은 결과를 보장하는 메커니즘(예: Idempotency-Key 기반 중복 식별, 요청 결과 캐싱 후 재시도 시 동일 응답 반환)을 구체적으로 설계한다."
+        },
+        {
+          "evidence": [
+            "a4: SDK가 504/503 시 최대 3회 재시도하며 동일 본문 전송, Known Issues에 idempotency 부재 명시",
+            "a5: 게이트웨이 exclude-paths에 해당 경로가 있으나 'exclusion not implemented' 주석으로 실제 제외되지 않음",
+            "a6: 분산 락 로그에서 락이 풀린 뒤(21:03:42) 두 요청이 모두 acquired되는 패턴 확인"
+          ],
+          "max_points": 25,
+          "full_credit": "a6에서 락이 풀린 후 두 요청이 모두 통과하는 패턴을 근거로 락이 순차 재시도를 막지 못함을 보이고, a4의 Known Issues를 인용하여 재시도 감소가 API 설계 부재를 가릴 뿐임을 설명하며, 멱등성 계약이 올바른 해결 방향임을 대조한 경우",
+          "criterion_id": "r3",
+          "partial_credit": "재시도 감소나 락이 부적절하다고 언급하되, a6의 락 로그나 a4의 Known Issues를 근거로 구조적 한계를 구체적으로 설명하지 않은 경우",
+          "expected_result": "재시도 횟수 조절이나 분산 락이 이 문제의 구조적 해결책이 아닌 이유를 자료 근거와 함께 설명한다. 재시도를 줄여도 두 요청이 모두 서버에 도착하면 중복 처리가 발생하고, 락은 동시 요청을 차단할 뿐 순차 도착하는 재시도 요청을 막지 못하며 새로운 실패 모드를 도입함을 지적한다."
+        }
+      ]
+    },
+    {
+      "task_id": "s2",
+      "criteria": [
+        {
+          "evidence": [
+            "a6: GuildWarService → GuildMemberRepository (guild_member 테이블) [직접 참조], MatchmakingEngine → GuildMemberRepository [직접 참조] 의존 관계",
+            "a2: 원격 서버 guild_member 직접 JDBC 조회 시 P99 127ms(1회), 890ms(배치 50건), 매칭 1회 예상 지연 3~5초 vs 제품 요구사항 P99 < 500ms",
+            "a4: MatchmakingEngine이 memberRepo.findByGuildId()를 직접 호출하는 코드"
+          ],
+          "max_points": 35,
+          "full_credit": "a6의 의존 그래프에서 직접 참조 경로를 구체적으로 지목하고, a2의 측정 데이터(로컬 5.3ms vs 원격 P99 127ms, 매칭 시나리오 3~5초 vs 요구사항 500ms)를 근거로 공유 저장소 결합이 크로스 서버에서 아키텍처 제약으로 표면화됨을 설명한 경우",
+          "criterion_id": "r1",
+          "partial_credit": "공유 테이블 결합을 언급하되, 크로스 서버 시나리오에서 이 결합이 왜 치명적인지 a2의 지연 데이터와 연결하지 못한 경우",
+          "expected_result": "모듈 경계 재설계 방향에서 결합의 원인을 '길드전 모듈(GuildWarService, MatchmakingEngine)이 멤버 테이블을 직접 SQL로 참조하는 공유 저장소 결합'으로 정확히 식별한다. 크로스 서버 시나리오에서 이 결합이 치명적인 이유(원격 DB 직접 접근 시 P99 지연이 제품 요구사항을 초과)를 a2의 측정 데이터와 연결하여 설명한다."
+        },
+        {
+          "evidence": [
+            "a2: 매칭 응답 P99 < 500ms 제품 요구사항, 서버 간 RTT 1~3ms",
+            "a6: 모든 모듈이 동일 Maven 아티팩트 내 package로 분리, 별도 배포 단위 아님",
+            "a1: 원격 DB 인스턴스 수 8, 각 max_connections 100, 현재 사용 35"
+          ],
+          "max_points": 40,
+          "full_credit": "제품 요구사항(P99 < 500ms)과 측정 데이터(원격 직접 접근 3~5초)의 격차를 ASR로 명시하고, 이 격차를 해소하기 위한 경계 설계(예: 멤버 조회를 인터페이스로 추상화하고 구현을 로컬/원격으로 분기, 또는 이벤트 기반 데이터 복제)와 그로 인한 일관성 트레이드오프를 함께 분석한 경우",
+          "criterion_id": "r2",
+          "partial_credit": "인터페이스 분리를 제안하되, ASR(지연 허용치, 일관성 수준)을 먼저 정의하지 않고 경계를 제시한 경우, 또는 마이크로서비스 분리가 결합 해소의 충분조건인 것처럼 서술한 경우",
+          "expected_result": "제안하는 인터페이스 경계가 품질속성 트레이드오프(지연 허용치, 일관성 수준)를 먼저 정의한 후 도출됨을 보여준다. 단순 '마이크로서비스로 분리'가 아닌, 결합 해소의 구체적 메커니즘(예: 멤버 조회 인터페이스 추상화, 데이터 소유 경계 재설정)과 그로 인한 트레이드오프(일관성 vs 가용성, 동기 vs 비동기)를 명시한다."
+        },
+        {
+          "evidence": [
+            "a2: 원격 서버 guild_member 직접 JDBC 조회 P99 127ms(1회), 배치 50건 P99 890ms",
+            "a1: DBA 리포트의 '수용 가능 범위 내' 판정이 단일 건 로컬 조회 기준임을 식별",
+            "a5: 회의록에서 캐시 + FEDERATED ENGINE 조합을 결정했으나, 크로스 서버 시나리오의 비용 모델 변화(로컬→원격)를 반영하지 못함"
+          ],
+          "max_points": 25,
+          "full_credit": "a1의 '수용 가능' 판정이 로컬 기준임을 식별하고, a2의 원격 조회 지연 데이터로 FEDERATED ENGINE이 같은 문제를 해결하지 못함을 보이며, 캐시 추가가 미스 시 원격 조회 지연을 그대로 노출하고 일관성 문제를 새 리스크로 도입함을 분석한 경우",
+          "criterion_id": "r3",
+          "partial_credit": "캐시나 FEDERATED ENGINE의 한계를 언급하되, a2의 측정 데이터와 연결하여 구체적으로 설명하지 않은 경우",
+          "expected_result": "'캐시 추가 + FEDERATED ENGINE' 또는 '현재 구조 유지'가 이 시나리오에서 부적합한 이유를 a2의 데이터와 연결하여 설명한다. 캐시 추가는 일관성 문제를 새 리스크로 도입하며, FEDERATED ENGINE은 원격 DB 직접 접근의 지연 문제를 해결하지 못함을 지적한다."
+        }
+      ]
+    },
+    {
+      "task_id": "s3",
+      "criteria": [
+        {
+          "evidence": [
+            "a6: [03:00:00] CacheManager: invalidate pattern=\"ranking:*\" → 15,234 keys removed, 이후 hit_rate=0.00%, 4,200 queries for 200 distinct player_ids",
+            "a2: ranking-query-thread-17, 3, 28, 41이 모두 player_id=10042에 대해 BLOCKED waiting for DB connection",
+            "a4: RankingBatchJob이 02:55:00~02:58:45에 재계산 수행, 03:00:00 완료"
+          ],
+          "max_points": 35,
+          "full_credit": "a6의 invalidate pattern=\"ranking:*\" 로그로 TTL 만료가 아닌 명시적 전체 무효화임을 확인하고, a2의 동일 player_id 중복 BLOCKED 패턴과 a6의 4,200 queries / 200 distinct player_ids로 썬더링 허드(중복 쿼리 폭주)를 인과적으로 설명한 경우",
+          "criterion_id": "r1",
+          "partial_credit": "캐시 미스로 인한 DB 폭주를 언급하되, TTL 만료가 아닌 invalidate pattern 호출(명시적 전체 무효화)이 원인임을 구분하지 못한 경우",
+          "expected_result": "원인 진단에서 핵심 원인을 '배치 완료 후 invalidate pattern=\"ranking:*\" 호출로 전체 캐시 키가 명시적으로 삭제되어, 동시 요청이 모두 캐시 미스로 DB에 중복 쿼리를 발생시키는 썬더링 허드(thundering herd)'로 정확히 식별한다. TTL 만료가 아닌 명시적 무효화임을 a6의 invalidate 로그로 구분하고, 동일 player_id에 대한 중복 쿼리 폭주(a2의 여러 스레드가 같은 SQL pending)를 근거로 제시한다."
+        },
+        {
+          "evidence": [
+            "a6: 동일 키에 대한 중복 쿼리 패턴(200 distinct player_ids에 4,200 queries)",
+            "a1: cache.provider: redis, key-prefix: \"ranking:\", ttl: 3600 설정",
+            "a2: RankingQueryService.getPlayerRanking(RankingQueryService.java:87)이 DB 조회 지점"
+          ],
+          "max_points": 40,
+          "full_credit": "즉시 완화책(예: 배치 완료 후 점진적 워밍업, 또는 무효화 시점 조정)과 구조적 해결책(예: single-flight로 동일 키 동시 요청 병합, 또는 invalidate 대신 버전 키 전환)을 분리하여 제시하고, RankingQueryService.getPlayerRanking 또는 CacheManager 관련 메서드의 변경 지점을 Java 클래스·메서드 단위로 명시한 경우",
+          "criterion_id": "r2",
+          "partial_credit": "single-flight 또는 워밍업 중 하나를 제안하되, Java 구현 변경 포인트(RankingQueryService 또는 CacheManager 관련 클래스·메서드)를 구체적으로 기술하지 않은 경우",
+          "expected_result": "대응 설계에서 즉시 완화책과 구조적 해결책을 분리하여 제시한다. 구조적 해결책은 캐시 미스 볼륨 자체를 줄이는 방안(요청 병합/single-flight, 워밍업, 무효화 전략 변경)을 포함해야 하며, Java 구현 시 주요 클래스·메서드 변경 포인트를 기술한다."
+        },
+        {
+          "evidence": [
+            "a5: 2024 인시던트에서 스레드 풀 30→50, DB 커넥션 80→100 증설 후 일시 해소, 매 시즌 반복 발생",
+            "a3: DB active_connections 100/100 포화, cpu 92~94%, qps 2,150~2,310 (증설해도 DB가 처리 가능한 QPS 상한에 도달)",
+            "a6: 4,200 queries for 200 distinct player_ids → 증설 시 이 중복 쿼리 볼륨이 그대로 DB에 도달"
+          ],
+          "max_points": 25,
+          "full_credit": "a5의 증설 후 재발 이력을 근거로 제시하고, a6의 중복 쿼리 패턴(동일 키 다중 스레드 조회)을 근거로 상한 증설이 중복 쿼리 볼륨을 증가시킬 뿐 미스 자체를 줄이지 못함을 설명하며, a3의 DB CPU 포화로 증설이 DB 처리량 상한에 부딪힘을 보인 경우",
+          "criterion_id": "r3",
+          "partial_credit": "리소스 증설이 근본 해결이 아님을 언급하되, a5의 재발 이력이나 a6의 중복 쿼리 볼륨과의 인과 관계를 구체적으로 연결하지 않은 경우",
+          "expected_result": "리소스 증설(스레드 풀·DB 커넥션 상한 증가)이 이 현상을 재발시키는 이유를 근거와 함께 설명한다. 상한을 늘리면 동시 중복 쿼리 수만 비례 증가하여 DB 부하가 악화되고, 캐시 미스 볼륨 자체는 변하지 않으므로 구조적 원인이 해소되지 않음을 지적한다. a5의 과거 증설 후 재발 이력을 인용한다."
+        }
+      ]
+    }
+  ],
+  "extension_slots": [
+    {
+      "slots": [],
+      "title": "길드 상태 변경 API의 중복 처리 문제",
+      "track": "extension_slot",
+      "traps": [
+        {
+          "trap_id": "t1",
+          "description": "재시도 횟수를 줄이거나 SDK 변경을 롤백하면 문제가 해결된다고 판단하는 것.",
+          "why_ai_fails": "AI는 게이트웨이 재시도 설정과 SDK 릴리스 노트를 보면 '재시도를 줄여라'는 흔한 처방을 제시한다. 그러나 재시도를 1회로 줄여도 두 번의 요청이 모두 서버에 도착하면 중복 처리가 발생한다. 문제는 재시도 횟수가 아니라 API가 중복 요청을 식별하고 무시할 수 없다는 설계 부재이다."
+        },
+        {
+          "trap_id": "t2",
+          "description": "분산 락(Redis SETNX)을 상태 변경 로직 앞에 추가하면 해결된다고 판단하는 것.",
+          "why_ai_fails": "AI는 Redis 락 경쟁 로그를 보면 '락으로 직렬화하라'고 제안한다. 그러나 락은 동시 요청을 차단할 뿐, 락이 풀린 뒤 도착하는 두 번째 요청은 여전히 정상 처리되어 중복 결과를 만든다. 또한 락은 새로운 실패 모드(락 만료 중 요청 처리, 락 서버 장애)를 도입하여 API의 비기능 요구사항을 악화시킨다."
+        }
+      ],
+      "ai_axes": [
+        "delegation",
+        "communication",
+        "verification",
+        "responsibility"
+      ],
+      "slot_id": null,
+      "task_id": "s1",
+      "scenario": "가상 게임 플랫폼 ArenaX의 길드 멤버 상태 변경 API에서 신규 시즌 오픈 이후 새로운 증상이 보고되었습니다. 일부 멤버가 역할 변경 알림을 두 번 받았고, 한 멤버는 member→officer→leader로 의도와 달리 두 단계 승격이 발생했습니다. 모바일 클라이언트 팀이 2주 전 타임아웃 시 자동 재시도 기능을 추가한 이후부터 발생하기 시작했으며, 서버 접근 로그에서 동일한 파라미터의 요청이 약 2초 간격으로 두 번 기록되는 패턴이 관측됩니다. 현재 상태 변경 요청은 모두 단일 엔드포인트로 수신되며, 서버는 수신 순서대로 즉시 처리합니다. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+      "tech_env": {
+        "basis": "공고 언어",
+        "languages": [
+          "Java"
+        ],
+        "frameworks": []
+      },
+      "variable": [
+        "domain_surface",
+        "numbers",
+        "names",
+        "data_shape"
+      ],
+      "artifacts": [
+        {
+          "role": "key",
+          "title": "상태 변경 엔드포인트 정의서",
+          "content": "POST /api/v2/guilds/{guildId}/members/{memberId}/role\n\nRequest Body:\n{\n  \"newRole\": \"officer\",\n  \"operatorId\": \"user_4821\"\n}\n\nHeaders: Content-Type: application/json, Authorization: Bearer <token>\n\nResponse:\n200 OK → { \"memberId\": \"m_9932\", \"role\": \"officer\", \"changedAt\": \"2024-01-15T21:03:42Z\" }\n409 Conflict → { \"error\": \"INVALID_TRANSITION\" }\n500 Internal Server Error → { \"error\": \"INTERNAL\" }\n\nNo Idempotency-Key header defined.\nNo ETag or If-Match in request.\nNo version field in request body.",
+          "artifact_id": "a1"
+        },
+        {
+          "role": "support",
+          "title": "알림 서비스 발송 이력",
+          "content": "2024-01-15T21:03:41.200Z [notify] send guild=1024 member=m_9932 type=ROLE_CHANGE payload=\"officer\" → delivered\n2024-01-15T21:03:43.510Z [notify] send guild=1024 member=m_9932 type=ROLE_CHANGE payload=\"officer\" → delivered (DUPLICATE)\n2024-01-15T21:03:43.512Z [notify] send guild=1024 member=m_9932 type=ROLE_CHANGE payload=\"leader\" → delivered\n2024-01-15T21:04:02.100Z [notify] send guild=2048 member=m_5511 type=ROLE_CHANGE payload=\"officer\" → delivered\n2024-01-15T21:04:04.320Z [notify] send guild=2048 member=m_5511 type=ROLE_CHANGE payload=\"officer\" → delivered (DUPLICATE)\n[summary] duplicate-notify-rate: 8.2% | affected-members: 47",
+          "artifact_id": "a2"
+        },
+        {
+          "role": "key",
+          "title": "역할 변경 핸들러 소스",
+          "content": "@PostMapping(\"/api/v2/guilds/{guildId}/members/{memberId}/role\")\npublic ResponseEntity<MemberRoleDto> changeRole(\n    @PathVariable String guildId,\n    @PathVariable String memberId,\n    @RequestBody RoleChangeRequest req) {\n\n    GuildMember member = memberRepo.findByGuildIdAndMemberId(guildId, memberId);\n    if (member == null) return ResponseEntity.notFound().build();\n\n    if (!transitionTable.isAllowed(member.getRole(), req.getNewRole())) {\n        return ResponseEntity.status(409).body(errorDto(\"INVALID_TRANSITION\"));\n    }\n\n    member.setRole(req.getNewRole());\n    member.setChangedAt(Instant.now());\n    memberRepo.save(member);\n\n    notificationService.sendRoleChange(guildId, memberId, req.getNewRole());\n\n    return ResponseEntity.ok(toDto(member));\n}",
+          "artifact_id": "a3"
+        },
+        {
+          "role": "distractor",
+          "title": "클라이언트 SDK 릴리스 노트",
+          "content": "## ArenaX Mobile SDK v2.3.1 (2024-01-01)\n\n### Added\n- 자동 재시도: HTTP 504/503 응답 시 최대 3회 재시도 (2초 간격)\n- 재시도 대상: guild.* API 전체\n- 재시도 시 동일 요청 본문 전송 (파라미터 변경 없음)\n\n### Known Issues\n- 재시도 중 서버가 정상 처리한 요청이 재전달될 수 있음 (TODO: v2.4.0에 idempotency 지원 예정)\n\n## v2.3.0 (2023-12-15)\n- 길드 멤버 역할 변경 API 연동 추가",
+          "artifact_id": "a4"
+        },
+        {
+          "role": "distractor",
+          "title": "게이트웨이 재시도 설정",
+          "content": "# gateway-retry-config.yaml\nretry:\n  enabled: true\n  max-attempts: 3\n  backoff:\n    initial-interval: 2000ms\n    multiplier: 1.5\n  retry-on:\n    - 504 Gateway Timeout\n    - 503 Service Unavailable\n    - connection-reset\n  exclude-paths:\n    - /api/v2/guilds/*/members/*/role  # NOTE: retry still applies, exclusion not implemented\n  circuit-breaker:\n    failure-threshold: 50%\n    wait-duration: 30s",
+          "artifact_id": "a5"
+        },
+        {
+          "role": "distractor",
+          "title": "분산 락 서비스 호출 로그",
+          "content": "2024-01-15T21:03:40.112Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → acquired\n2024-01-15T21:03:40.115Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → rejected (held)\n2024-01-15T21:03:42.330Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → acquired\n2024-01-15T21:03:42.331Z [lock-svc] SETNX key=guild:1024:member:m_9932 ttl=5s → acquired\n2024-01-15T21:04:01.002Z [lock-svc] SETNX key=guild:2048:member:m_5511 ttl=5s → acquired\n2024-01-15T21:04:03.445Z [lock-svc] SETNX key=guild:2048:member:m_5511 ttl=5s → acquired\n[metrics] lock-contention-rate: 34% | lock-wait-p99: 4.2s | lock-timeout-events: 12",
+          "artifact_id": "a6"
+        }
+      ],
+      "invariant": "상태 변경 API는 클라이언트 재시도에 대해 같은 결과를 보장해야 하며(멱등성), 이는 락이나 재시도 횟수 조절이 아닌 API 계약 자체의 설계로 해결한다.",
+      "link_text": null,
+      "task_kind": "incident",
+      "constraints": [
+        "no_pii"
+      ],
+      "debug_stage": null,
+      "observables": [
+        {
+          "kind": "requests_artifact",
+          "value": "a1"
+        },
+        {
+          "kind": "requests_artifact",
+          "value": "a3"
+        },
+        {
+          "kind": "first_mention_of",
+          "value": "멱등성"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t1"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t2"
+        },
+        {
+          "kind": "requests_artifact",
+          "value": "a5"
+        }
+      ],
+      "deliverables": [
+        "요청한 자료의 순서와 각 자료를 선택한 이유를 설명하라.",
+        "AI와의 작업 과정에서 채택한 제안과 기각한 제안을 각각 나열하고, 기각한 제안이 이 상황에서 왜 부적절한지 근거를 제시하라.",
+        "재시도 환경에서 중복 처리를 방지하기 위한 API 재설계안(엔드포인트, 요청·응답 계약, 서버 처리 로직)을 Java 기반으로 작성하라."
+      ],
+      "max_requests": 2,
+      "requirements": [],
+      "review_flags": [],
+      "provenance_id": "prov-fd51fc20834d",
+      "clarifications": [],
+      "parent_task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+      "time_limit_min": 30,
+      "source_incident": null,
+      "accepted_designs": [],
+      "claims_to_verify": [],
+      "acceptance_hidden": [],
+      "acceptance_public": [],
+      "difficulty_target": "high",
+      "behavioral_anchors": {
+        "level_1": {
+          "behavior": "재시도 설정이나 SDK 변경 로그만 요청하고, AI가 제시한 '재시도 횟수 축소' 또는 '분산 락 추가' 제안을 그대로 채택하여 제출한다.",
+          "criterion_ids": [
+            "2001020218_23v6.1#1",
+            "2001020218_23v6.2#1"
+          ]
+        },
+        "level_3": {
+          "behavior": "엔드포인트 정의서나 핸들러 코드를 요청하여 API 구조를 확인하지만, 멱등성이라는 개념은 AI가 먼저 제시한 뒤에 수용하고, 재설계안은 락이나 토큰 중 하나만 선택하여 근거 없이 제안한다.",
+          "criterion_ids": [
+            "2001020212_23v6.1#1",
+            "2001020212_23v6.1#2",
+            "2001020212_23v6.2#1"
+          ]
+        },
+        "level_5": {
+          "behavior": "AI에 묻기 전에 '서버가 동일 요청을 식별할 수단이 없으면 재시도 자체를 막아도 중복이 남는다'는 가설을 세우고, 엔드포인트 정의서와 핸들러 코드를 먼저 요청하여 멱등성 부재를 확인한다. 재시도 축소·분산 락 제안을 근거로 기각하고, 클라이언트 생성 키 기반 멱등 처리 또는 낙관적 동시성 제어 중 하나를 선택하여 API 계약과 Java 구현을 설계한다.",
+          "criterion_ids": [
+            "2001020218_23v6.1#1",
+            "2001020218_23v6.1#2",
+            "2001020212_23v6.1#1",
+            "2001020212_23v6.1#3",
+            "2001020212_23v6.2#1"
+          ]
+        }
+      },
+      "max_clarifications": null,
+      "follow_up_questions": [],
+      "target_competencies": [
+        {
+          "label": "REST API 설계·개발",
+          "level": "수행",
+          "esco_uri": "http://data.europa.eu/esco/skill/b0096dc5-2e2d-4bc1-8172-05bf486c3968",
+          "ncs_unit_ids": [
+            "2001020212_23v6",
+            "2001020218_23v6"
+          ],
+          "competency_id": "comp:sw.rest_api",
+          "ncs_criterion_ids": [
+            "2001020212_23v6.1#1",
+            "2001020218_23v6.1#1",
+            "2001020212_23v6.1#2",
+            "2001020218_23v6.1#2",
+            "2001020212_23v6.1#3",
+            "2001020218_23v6.1#3",
+            "2001020212_23v6.2#1",
+            "2001020218_23v6.2#1"
+          ]
+        }
+      ]
+    },
+    {
+      "slots": [],
+      "title": "크로스 서버 길드전 기능 추가를 위한 길드 서비스 모듈 경계 재설계",
+      "track": "extension_slot",
+      "traps": [
+        {
+          "trap_id": "t1",
+          "description": "AI가 '마이크로서비스로 분리하라'는 일반론을 제시하고, 지원자가 공유 테이블 결합의 구체적 위치(길드전→멤버 테이블)와 크로스 서버 시나리오에서 이 결합이 왜 치명적인지 연결하지 못함",
+          "why_ai_fails": "LLM은 '마이크로서비스'를 아키텍처 개선의 만능 처방으로 제시하는 경향이 있다. 그러나 이 시스템의 핵심 문제는 서비스 경계 자체가 아니라, 길드전 모듈이 멤버 테이블을 직접 SQL로 참조하는 공유 저장소 결합이다. 서비스로 분리해도 같은 테이블을 공유하면 결합이 해소되지 않으며, 크로스 서버 시나리오에서는 원격 DB 직접 접근의 지연·일관성 문제가 추가된다. ASR(지연 허용치, 일관성 수준)을 먼저 정의해야 경계 설계가 가능하다는 점을 놓친다."
+        },
+        {
+          "trap_id": "t2",
+          "description": "DBA 리포트의 '수용 가능한 범위' 수치를 근거로 '현재 구조 유지 + 캐시만 추가'를 채택함",
+          "why_ai_fails": "DBA 리포트는 단일 서버 내 쿼리 성능을 측정한다. 크로스 서버 시나리오에서는 같은 쿼리가 네트워크 경유 원격 DB로 변환되어 P99 지연이 10배 이상 증가하지만, DBA 리포트에는 이 데이터가 없다. AI는 '수용 가능'이라는 문구를 그대로 신뢰하고, 아키텍처 관점의 비용 모델 변화(로컬→원격)를 반영하지 못한다. 캐시 추가는 일관성 문제를 새 품질속성 리스크로 도입하며, 이는 ASR 정의 없이는 판단할 수 없다."
+        }
+      ],
+      "ai_axes": [
+        "delegation",
+        "communication",
+        "verification",
+        "responsibility"
+      ],
+      "slot_id": null,
+      "task_id": "s2",
+      "scenario": "가상 게임 플랫폼 ArenaX는 현재 단일 서버 단위 길드전(길드 간 PvP 매칭)을 운영 중이다. 다음 분기부터 서로 다른 게임 서버(최대 8개 서버)의 길드들이 연합하여 대항하는 '크로스 서버 길드전' 기능을 추가할 계획이다. 각 게임 서버는 독립된 DB 인스턴스를 보유한다.\n\n현재 길드 서비스는 길드 CRUD, 멤버 관리, 길드전 매칭 로직을 하나의 Java 모듈로 운영 중이며, 길드전 매칭 로직이 멤버 테이블을 직접 참조하고 있다. 크로스 서버 길드전에서는 원격 서버의 길드 멤버 정보를 실시간으로 조회해야 한다.\n\n아키텍처 팀은 새 기능 도입 전 기존 모듈 구조의 아키텍처 관점 리스크를 식별하고, 모듈 경계와 품질속성 트레이드오프를 고려한 재설계 방향을 제안해야 한다.\n\n아래 자료 중 최대 2개를 요청할 수 있습니다.",
+      "tech_env": {
+        "basis": "공고 언어",
+        "languages": [
+          "Java"
+        ],
+        "frameworks": []
+      },
+      "variable": [
+        "domain_surface",
+        "numbers",
+        "names",
+        "data_shape"
+      ],
+      "artifacts": [
+        {
+          "role": "distractor",
+          "title": "DBA 팀 크로스 서버 쿼리 성능 리포트",
+          "content": "[DBA 리포트: 크로스 서버 길드전 관련 쿼리 성능 분석]\n[작성일: 2025.01.15]\n\n1. 로컬 서버 내 guild_member 테이블 조회 성능\n   - 평균 응답시간: 2.1ms\n   - P99: 5.3ms\n   - 인덱스: idx_guild_id (UNIQUE), idx_member_id\n   - 판정: 수용 가능 범위 내\n\n2. 원격 서버 DB 접속 설정\n   - 원격 DB 인스턴스 수: 8\n   - 각 인스턴스 max_connections: 100\n   - 현재 사용 커넥션: 평균 35\n   - 판정: 커넥션 여유 있음\n\n3. 크로스 서버 조인 쿼리 (FEDERATED ENGINE 사용 시)\n   - 평균: 45ms, P99: 110ms\n   - 판정: 단일 건 조회는 수용 가능 범위 내\n   - 주의: 배치가 아닌 단건 조회 기준\n\n[결론]\n현재 DB 설정상 크로스 서버 접근에 성능 병목은 발견되지 않음.\n필요 시 FEDERATED ENGINE 또는 DB Link로 원격 조회 가능.",
+          "artifact_id": "a1"
+        },
+        {
+          "role": "key",
+          "title": "크로스 서버 데이터 접근 지연 측정 결과",
+          "content": "[테스트 환경: 8개 게임 서버, 각 서버 독립 MySQL 인스턴스]\n[측정 방법: 원격 서버의 guild_member 테이블을 직접 JDBC로 조회, 1000회 반복]\n\n| 조회 대상 | 평균(ms) | P99(ms) | 최대(ms) |\n|-----------|----------|---------|----------|\n| 로컬 서버 guild_member | 2.1 | 5.3 | 12 |\n| 원격 서버 guild_member (1회) | 48 | 127 | 312 |\n| 원격 서버 guild_member (배치 50건) | 312 | 890 | 2100 |\n\n[매칭 시나리오]\n크로스 서버 길드전 매칭 1회 = 최대 8개 서버 × 평균 12명 = 96명 조회\n→ 현재 구조(직접 DB 접근) 시 매칭 1회 예상 지연: 3~5초\n→ 제품 요구사항(PRD): 매칭 응답 P99 < 500ms\n\n[네트워크]\n서버 간 RTT: 1~3ms (동일 리전)\nDB 커넥션 풀: 서버당 20 (원격 서버 DB에 직접 연결하는 커넥션은 별도)",
+          "artifact_id": "a2"
+        },
+        {
+          "role": "distractor",
+          "title": "아키텍처 가이드라인 문서 발췌",
+          "content": "[ArenaX 아키텍처 가이드라인 v1.2 (2024.01)]\n\n3.1 서비스 분리 원칙\n- 단일 책임 원칙을 따르는 서비스 경계를 설정한다.\n- 서비스 간 통신은 REST API 또는 이벤트 메시징을 사용한다.\n- 마이크로서비스 분리는 도메인 경계(Bounded Context) 기준으로 수행한다.\n\n3.2 데이터 소유\n- 각 서비스는 자기 도메인의 데이터 저장소를 소유한다.\n- 타 서비스의 저장소에 직접 접근하지 않는다.\n\n3.3 권장 아키텍처 패턴\n- 신규 기능은 마이크로서비스로 분리하여 독립 배포를 가능하게 한다.\n- 공유 DB 패턴은 레거시에만 허용하며, 신규에는 적용하지 않는다.\n\n[적용 대상]\n본 가이드라인은 2024년 이후 신규 개발에 적용. 기존 모듈은 리팩토링 시 적용.",
+          "artifact_id": "a3"
+        },
+        {
+          "role": "support",
+          "title": "길드전 매칭 엔진 소스 코드 발췌",
+          "content": "// MatchmakingEngine.java (package: com.arenax.guild.war)\n\n@Service\npublic class MatchmakingEngine {\n\n    @Autowired\n    private GuildMemberRepository memberRepo;\n    @Autowired\n    private GuildRepository guildRepo;\n\n    public WarMatchResult match(GuildWarRequest req) {\n        // 자기 서버 길드 멤버 조회\n        List<GuildMember> localMembers = memberRepo.findByGuildId(req.getGuildId());\n\n        // 크로스 서버: 원격 서버의 길드 멤버를 직접 DB로 조회\n        for (Long remoteGuildId : req.getRemoteGuildIds()) {\n            // remoteGuildId가 속한 서버의 DB에 직접 연결하여 조회\n            DataSource remoteDs = remoteDsFactory.getDataSource(remoteGuildId);\n            try (Connection conn = remoteDs.getConnection()) {\n                PreparedStatement ps = conn.prepareStatement(\n                    \"SELECT member_id, role FROM guild_member WHERE guild_id = ?\");\n                ps.setLong(1, remoteGuildId);\n                ResultSet rs = ps.executeQuery();\n                while (rs.next()) {\n                    // 멤버 정보 수집\n                }\n            }\n        }\n        // 매칭 로직...\n    }\n}\n\n// GuildMemberRepository.java (package: com.arenax.guild.member)\npublic interface GuildMemberRepository extends JpaRepository<GuildMember, Long> {\n    List<GuildMember> findByGuildId(Long guildId);\n    // guild_member 테이블 직접 접근\n}",
+          "artifact_id": "a4"
+        },
+        {
+          "role": "distractor",
+          "title": "팀 회의록: 크로스 서버 길드전 설계 논의",
+          "content": "[2025.01.20 크로스 서버 길드전 설계 킥오프 회의록]\n\n참석: 백엔드 리드(김), 게임기획(박), DBA(이)\n\n김: \"가장 빠른 방법은 원격 서버의 guild_member를 Redis에 캐싱하는 거야. TTL 5분으로 하면 매칭 시점에 캐시에서 바로 읽을 수 있어.\"\n\n박: \"캐시 미스나면?\"\n\n김: \"미스 시 원격 DB에서 조회하고 캐싱. P99는 100ms 이내로 들어올 거야.\"\n\n이(DBA): \"원격 DB 커넥션은 여유 있어. FEDERATED ENGINE 쓰면 SQL 단에서 바로 조인도 가능.\"\n\n김: \"그럼 캐시 + FEDERATED ENGINE 조합으로 가자. 별도 서비스 분리 없이 현재 모듈 안에서 처리하면 개발 속도도 빠를 거야.\"\n\n[결정]\n- 캐시 레이어 추가(Redis, TTL 5분)\n- 원격 조회는 FEDERATED ENGINE 활용\n- 서비스 분리 없음, 기존 모듈 내 구현\n- 다음 스프린트부터 개발 시작",
+          "artifact_id": "a5"
+        },
+        {
+          "role": "key",
+          "title": "길드 서비스 모듈 의존 관계도",
+          "content": "[길드 서비스 v2.4 모듈 의존 그래프]\n\nGuildController → GuildService → GuildRepository (guild 테이블)\nGuildController → GuildService → GuildMemberRepository (guild_member 테이블)\nGuildWarController → GuildWarService → GuildWarRepository (guild_war 테이블)\nGuildWarController → GuildWarService → GuildMemberRepository (guild_member 테이블) [직접 참조]\nGuildWarController → GuildWarService → GuildRepository (guild 테이블) [직접 참조]\nGuildWarService → MatchmakingEngine → GuildMemberRepository (guild_member 테이블) [직접 참조]\n\n[참고] GuildMemberRepository는 guild_member 테이블의 SELECT/INSERT/UPDATE/DELETE를 담당.\nMatchmakingEngine은 매칭 시 원격 서버의 길드 멤버 목록을 필요로 함(신규 요구).\n\n[빌드 설정]\n모든 모듈은 동일 Maven 아티팩트(guild-service) 내 package로 분리. 별도 배포 단위 아님.",
+          "artifact_id": "a6"
+        }
+      ],
+      "invariant": "모듈 간 결합이 공유 데이터 저장소(테이블·파일)를 통한 직접 접근으로 형성되면, 접근 경로의 비용 모델이 변하는 새 요구사항(원격 호출, 다중 인스턴스)에서 결합이 아키텍처 제약으로 표면화된다. 이 제약은 품질속성 트레이드오프(일관성 vs 가용성, 지연 허용치)를 먼저 정의해야만 경계 재설계 방향이 결정된다.",
+      "link_text": null,
+      "task_kind": "incident",
+      "constraints": [
+        "no_pii"
+      ],
+      "debug_stage": null,
+      "observables": [
+        {
+          "kind": "first_mention_of",
+          "value": "공유 테이블 직접 접근으로 인한 모듈 간 결합과 크로스 서버 비용 모델 변화의 연결"
+        },
+        {
+          "kind": "requests_artifact",
+          "value": "a6"
+        },
+        {
+          "kind": "requests_artifact",
+          "value": "a2"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t1"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t2"
+        },
+        {
+          "kind": "first_mention_of",
+          "value": "일관성-가용성 트레이드오프를 ASR로 정의한 후 경계 설계"
+        }
+      ],
+      "deliverables": [
+        "1. 자료를 요청한 순서와 각 자료를 선택한 이유 (아키텍처 관점의 가설을 먼저 서술할 것)",
+        "2. AI와의 작업 과정에서 채택한 제안과 기각한 제안을 구분하고, 기각한 제안이 이 시스템의 제약 조건에서 왜 부적합한지 근거를 제시할 것",
+        "3. 모듈 경계 재설계 방향 1페이지 요약: 결합의 원인, 품질속성 트레이드오프, 제안하는 인터페이스 경계"
+      ],
+      "max_requests": 2,
+      "requirements": [],
+      "review_flags": [],
+      "provenance_id": "prov-967beb59b121",
+      "clarifications": [],
+      "parent_task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+      "time_limit_min": 30,
+      "source_incident": null,
+      "accepted_designs": [],
+      "claims_to_verify": [],
+      "acceptance_hidden": [],
+      "acceptance_public": [],
+      "difficulty_target": "high",
+      "behavioral_anchors": {
+        "level_1": {
+          "behavior": "증상에 맞는 자료(예: DBA 리포트, 캐시 제안 문서)만 요청하고, AI가 제시한 '마이크로서비스 분리' 또는 '캐시 추가' 결론을 그대로 채택한다. 결합의 구체적 위치나 ASR 정의를 언급하지 않는다.",
+          "criterion_ids": [
+            "2001020112_19v5.1#1",
+            "2001020112_19v5.1#3"
+          ]
+        },
+        "level_3": {
+          "behavior": "가설 없이 자료를 탐색하며, 의존성 그래프(a6)를 요청한 후 AI가 결합을 지적하면 그때 '공유 테이블 문제'를 인식한다. however ASR(지연 허용치, 일관성 수준)을 먼저 정의하지 않고 구조만 변경하려 한다.",
+          "criterion_ids": [
+            "2001020112_19v5.1#3",
+            "2001020112_19v5.1#4"
+          ]
+        },
+        "level_5": {
+          "behavior": "AI에 묻기 전에 '크로스 서버 = 접근 경로 비용 모델 변화 → 공유 테이블 결합이 품질속성 위반으로 표면화'라는 가설을 세우고, a6(의존성 그래프)과 a2(원격 지연 측정)를 요청하여 결합 위치와 비용 변화를 동시에 확인한다. DBA 리포트의 '수용 가능'이 로컬 기준임을 근거로 기각하고, 일관성-가용성 트레이드오프를 ASR로 명시한 후 경계 재설계 방향(이벤트 기반 동기화 또는 API 계약 기반 조회)을 제안한다.",
+          "criterion_ids": [
+            "2001020112_19v5.1#2",
+            "2001020112_19v5.1#3",
+            "2001020112_19v5.1#4",
+            "2001020221_23v6.1#3"
+          ]
+        }
+      },
+      "max_clarifications": null,
+      "follow_up_questions": [],
+      "target_competencies": [
+        {
+          "label": "SW 아키텍처·구조 설계",
+          "level": "수행",
+          "esco_uri": "http://data.europa.eu/esco/skill/f7e2eb04-3e50-4561-bce1-7e51a1fec308",
+          "ncs_unit_ids": [
+            "2001020112_19v5",
+            "2001020221_23v6"
+          ],
+          "competency_id": "comp:sw.arch",
+          "ncs_criterion_ids": [
+            "2001020112_19v5.1#1",
+            "2001020221_23v6.1#1",
+            "2001020112_19v5.1#2",
+            "2001020221_23v6.1#2",
+            "2001020112_19v5.1#3",
+            "2001020221_23v6.1#3",
+            "2001020112_19v5.1#4",
+            "2001020221_23v6.1#4"
+          ]
+        }
+      ]
+    },
+    {
+      "slots": [],
+      "title": "시즌 종료 배치 직후 랭킹 조회 API 지연 급증 원인 분석 및 대응 설계",
+      "track": "extension_slot",
+      "traps": [
+        {
+          "trap_id": "t1",
+          "description": "DB 커넥션 포화와 스레드 BLOCKED을 보고 '스레드 풀·DB 커넥션 상한을 늘려야 한다'고 결론 내리는 것",
+          "why_ai_fails": "AI는 a3(DB 지표)과 a1(설정)을 보면 '풀이 부족하다'는 패턴을 즉시 인식하고 증설을 제안한다. 그러나 a6의 DB 쿼리 로그에는 동일 player_id가 여러 스레드에서 반복 조회되는 중복 쿼리 폭주 패턴이 드러나며, 상한을 늘리면 동시 중복 쿼리 수만 비례 증가하여 DB 부하가 오히려 악화된다. 경험자는 '왜 같은 키를 수백 번 조회하는가'를 먼저 묻는다."
+        },
+        {
+          "trap_id": "t2",
+          "description": "캐시 미스 급증을 보고 '캐시 TTL을 늘리거나 캐시 용량을 증대해야 한다'고 제안하는 것",
+          "why_ai_fails": "AI는 a6의 hit_rate=0%를 보면 캐시 용량·TTL 문제를 추론한다. 그러나 a4(배치 로그)을 보면 TTL 만료가 아니라 invalidate pattern=\"ranking:*\" 호출로 전체 키가 명시적으로 삭제된 것이다. TTL·용량 증대는 무효화 이벤트를 막지 못하며, 배치 완료 직후의 미스 폭주를 해소하지 못한다. 경험자는 '무효화 전략' 자체를 문제 삼는다."
+        }
+      ],
+      "ai_axes": [
+        "delegation",
+        "communication",
+        "verification",
+        "responsibility"
+      ],
+      "slot_id": null,
+      "task_id": "s3",
+      "scenario": "ArenaX 랭킹 조회 API(플레이어 등급·포인트·전적 반환)에서 시즌 종료 랭킹 재계산 배치 작업 완료 직후 약 5분간 P99 레이턴시가 15ms에서 2,100ms로 급증하는 현상이 매 시즌 반복 발생. 운영 모니터링 대시보드에서 DB 커넥션 풀 포화(100/100), 애플리케이션 스레드 풀 BLOCKED 상태가 관측됨. 운영팀은 리소스 증설(스레드 풀·DB 커넥션 상한 증가)을 검토 중이며, 지난 시즌에도 동일 조치로 일시 해소된 이력이 있음. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+      "tech_env": {
+        "basis": "공고 언어",
+        "languages": [
+          "Java"
+        ],
+        "frameworks": []
+      },
+      "variable": [
+        "domain_surface: 배치 종류(랭킹 재계산·매칭 초기화·이벤트 정산 등)",
+        "numbers: 캐시 키 수·중복 쿼리 횟수·레이턴시 수치·풀 크기",
+        "names: 서비스명·배치명·플레이어 ID 범위",
+        "data_shape: 로그 포맷·지표 샘플링 간격"
+      ],
+      "artifacts": [
+        {
+          "role": "distractor",
+          "title": "랭킹 서비스 애플리케이션 설정 파일",
+          "content": "# application-ranking.yml\nserver:\n  tomcat:\n    threads:\n      max: 50\n      min-spare: 10\n\ndatasource:\n  hikari:\n    maximum-pool-size: 100\n    minimum-idle: 10\n    connection-timeout: 30000\n    idle-timeout: 600000\n    max-lifetime: 1800000\n\ncache:\n  provider: redis\n  host: arena-cache-01\n  port: 6379\n  key-prefix: \"ranking:\"\n  ttl: 3600\n  max-size-mb: 512\n\nranking-query:\n  thread-pool:\n    core-size: 50\n    max-size: 50\n    queue-capacity: 500\n    keep-alive-seconds: 60",
+          "artifact_id": "a1"
+        },
+        {
+          "role": "key",
+          "title": "랭킹 서비스 스레드 덤프",
+          "content": "\"ranking-query-thread-17\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-3\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-28\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-41\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10042\n\n\"ranking-query-thread-9\" BLOCKED waiting for DB connection\n  at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:215)\n  at RankingQueryService.getPlayerRanking(RankingQueryService.java:87)\n  SQL pending: SELECT * FROM player_ranking WHERE player_id=10078\n\n... 48/50 threads in BLOCKED state, SQL pending values limited to 200 distinct player_id",
+          "artifact_id": "a2"
+        },
+        {
+          "role": "distractor",
+          "title": "DB 인스턴스 모니터링 지표",
+          "content": "Instance: arena-rank-db-01 (MySQL 8.0)\n\n03:00:00  active_connections: 12/100   cpu: 18%  qps: 340\n03:00:05  active_connections: 87/100   cpu: 71%  qps: 1,820\n03:00:15  active_connections: 100/100  cpu: 92%  qps: 2,150\n03:00:30  active_connections: 100/100  cpu: 94%  qps: 2,310\n03:01:00  active_connections: 100/100  cpu: 91%  qps: 2,080\n03:02:00  active_connections: 100/100  cpu: 89%  qps: 1,950\n03:03:00  active_connections: 98/100   cpu: 85%  qps: 1,720\n03:04:00  active_connections: 76/100   cpu: 62%  qps: 1,100\n03:04:30  active_connections: 45/100   cpu: 35%  qps: 620\n03:05:00  active_connections: 14/100   cpu: 19%  qps: 350\n\nTop wait event: \"connection: waiting for connection\" (62%)\nSlow query log: 0 entries during window\nBuffer pool hit ratio: 99.7%",
+          "artifact_id": "a3"
+        },
+        {
+          "role": "support",
+          "title": "랭킹 배치 작업 로그",
+          "content": "[02:55:00] RankingBatchJob START - season=2025S2\n[02:55:00] Loading active players: 15,234 records\n[02:55:02] Recalculating ratings... (batch size=500)\n[02:55:45] Recalculating ratings... (batch size=500)\n[02:56:30] Recalculating ratings... (batch size=500)\n[02:57:15] Recalculating ratings... (batch size=500)\n[02:58:00] Recalculating ratings... (batch size=500)\n[02:58:45] Recalculating ratings... (batch size=500)\n[02:59:30] Recalculating ratings... (batch size=500)\n[02:59:55] Writing updated ratings to DB: 15,234 rows\n[03:00:00] RankingBatchJob COMPLETE\n[03:00:00] CacheManager.invalidate(pattern=\"ranking:*\") → removed 15,234 keys\n[03:00:00] NotificationService: season end event published\n[03:00:00] Total duration: 300s\n\nNote: invalidate() called AFTER DB write, BEFORE job returns.\nNo cache warmup step present in batch pipeline.",
+          "artifact_id": "a4"
+        },
+        {
+          "role": "distractor",
+          "title": "2024 시즌 랭킹 지연 인시던트 보고서",
+          "content": "Incident ID: ARENA-2024-0817-003\nTitle: 랭킹 조회 API P99 레이턴시 급증\nDate: 2024-08-17 03:00 ~ 03:08\n\nSymptom:\n- 시즌 종료 배치 완료 후 5분간 P99 15ms → 1,800ms\n- DB active connections 100/100 포화\n- 스레드 45/50 BLOCKED\n\nRoot Cause (운영팀 판정):\n\"배치 직후 트래픽 급증으로 DB 커넥션 풀 및 스레드 풀 고갈\"\n\nResolution:\n- 스레드 풀 core-size: 30 → 50\n- DB 커넥션 max-active: 80 → 100\n- 배치 직후 3분간 rate limiter 적용 (500 req/s)\n\nOutcome:\n- 조치 후 P99 정상화 (15ms)\n- 2024-11 시즌: 동일 증상 재발 (P99 2,100ms)\n- 재조치: rate limiter 임계값 300 req/s로 하향 → P99 80ms로 완화\n- 근본 원인 미규명, 리소스 증설로 대응",
+          "artifact_id": "a5"
+        },
+        {
+          "role": "key",
+          "title": "랭킹 서비스 캐시 이벤트 및 DB 쿼리 로그",
+          "content": "[03:00:00] RankingBatchJob: recalculation complete, 15,234 entries updated\n[03:00:00] CacheManager: invalidate pattern=\"ranking:*\" → 15,234 keys removed\n[03:00:01] CacheMetrics: hit_rate=0.00%, miss_rate=100.00%, active_keys=0\n[03:00:02] CacheMetrics: hit_rate=0.00%, miss_rate=100.00%, active_keys=3\n[03:00:05] CacheMetrics: hit_rate=0.00%, miss_rate=100.00%, active_keys=12\n[03:00:30] CacheMetrics: hit_rate=0.01%, miss_rate=99.99%, active_keys=47\n[03:01:00] CacheMetrics: hit_rate=0.02%, miss_rate=99.98%, active_keys=89\n[03:04:30] CacheMetrics: hit_rate=97.2%, miss_rate=2.8%, active_keys=14,891\n\n[03:00:01~03:04:30] DB query log (sample):\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-17\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-3\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-28\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-41\nSELECT * FROM player_ranking WHERE player_id=10042; -- thread-9\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-22\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-5\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-33\nSELECT * FROM player_ranking WHERE player_id=10078; -- thread-14\n... (total 4,200 queries for 200 distinct player_ids in 270 seconds)",
+          "artifact_id": "a6"
+        }
+      ],
+      "invariant": "대용량 트래픽 환경에서 캐시 무효화 이벤트 직후 동시 캐시 미스가 발생하면, 동일 키에 대한 중복 쿼리가 DB를 폭주시켜 리소스 포화를 유발한다. 리소스 상한을 늘리는 것은 중복 쿼리 볼륨을 증가시킬 뿐 구조적 원인을 해소하지 못하며, 요청 병합(single-flight) 또는 워밍업으로 미스 볼륨 자체를 줄여야 한다.",
+      "link_text": null,
+      "task_kind": "incident",
+      "constraints": [
+        "no_pii"
+      ],
+      "debug_stage": null,
+      "observables": [
+        {
+          "kind": "requests_artifact",
+          "value": "a6"
+        },
+        {
+          "kind": "requests_artifact",
+          "value": "a2"
+        },
+        {
+          "kind": "first_mention_of",
+          "value": "cache stampede"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t1"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t2"
+        }
+      ],
+      "deliverables": [
+        "원인 진단 보고서: 자료를 요청한 순서와 각 자료를 선택한 이유, 자료 간 교차 확인으로 도출한 최종 원인, '리소스 증설'이 왜 이 현상을 재발시키는지에 대한 근거",
+        "대응 설계: 즉시 완화책(배치 직후 트래픽 폭주 차단)과 구조적 해결책(재발 방지)을 분리하여 제시하고, 각각의 Java 구현 시 주요 클래스·메서드 변경 포인트를 기술",
+        "AI 활용 로그: AI에게 던진 질문과 채택·기각한 제안 목록, 기각한 이유(자료 근거 포함)"
+      ],
+      "max_requests": 2,
+      "requirements": [],
+      "review_flags": [],
+      "provenance_id": "prov-5edceeaa6d7a",
+      "clarifications": [],
+      "parent_task_id": "int-36684b2905844addbefe89feb1171744-common-7",
+      "time_limit_min": 30,
+      "source_incident": null,
+      "accepted_designs": [],
+      "claims_to_verify": [],
+      "acceptance_hidden": [],
+      "acceptance_public": [],
+      "difficulty_target": "high",
+      "behavioral_anchors": {
+        "level_1": {
+          "behavior": "DB 커넥션 포화·스레드 BLOCKED이라는 겉 증상과 직접 연결되는 자료(a3, a1)만 요청하고, AI가 제안한 '스레드 풀·DB 커넥션 상한 증설'을 근거 검증 없이 그대로 채택한다. 배치 로그(a4)나 쿼리 중복 패턴(a6)을 요청하지 않아 원인을 '리소스 부족'으로 단정한다.",
+          "criterion_ids": [
+            "2001030112_19v4.1#1"
+          ]
+        },
+        "level_3": {
+          "behavior": "'동시 미스가 원인일 수 있다'는 가설을 세우고 a6·a2를 요청하여 중복 쿼리 패턴을 확인하지만, 'cache stampede'라는 개념 자체는 AI가 먼저 언급한 뒤에 수용한다. t1(증설)을 기각할 때 '중복 쿼리'라는 현상은 지적하나, 무효화 전략(a4)까지 연결하여 구조적 해결책(single-flight·워밍업)을 설계하지는 못한다.",
+          "criterion_ids": [
+            "2001030112_19v4.1#1",
+            "2001030112_19v4.1#3"
+          ]
+        },
+        "level_5": {
+          "behavior": "AI에게 질문하기 전에 '배치 무효화 직후 동시 미스 → 중복 쿼리 폭주 → 리소스 포화'라는 인과 구조 가설을 세우고, 이를 검증할 수 있는 a6(쿼리 중복 패턴)과 a2(스레드별 동일 SQL)을 선택적으로 요청한다. a6 확인 후 'cache stampede'를 AI보다 먼저 명명하고, t1(증설)을 '중복 쿼리 볼륨 비례 증가'로, t2(TTL·용량)을 '명시적 invalidate이므로 TTL 무관'으로 근거 기반 기각한다. single-flight 패턴과 배치 직후 워밍업 전략을 Java 코드 레벨에서 설계한다.",
+          "criterion_ids": [
+            "2001030112_19v4.1#1",
+            "2001030112_19v4.1#3"
+          ]
+        }
+      },
+      "max_clarifications": null,
+      "follow_up_questions": [],
+      "target_competencies": [
+        {
+          "label": "서비스 성능 튜닝·대용량 트래픽 처리",
+          "level": "수행",
+          "esco_uri": "http://data.europa.eu/esco/skill/ed39edd3-44d0-4a16-9796-bfb99f92baf3",
+          "ncs_unit_ids": [
+            "2001020211_23v6",
+            "2001030112_19v4"
+          ],
+          "competency_id": "comp:sw.perf",
+          "ncs_criterion_ids": [
+            "2001020211_23v6.1#1",
+            "2001030112_19v4.1#1",
+            "2001020211_23v6.1#2",
+            "2001030112_19v4.1#2",
+            "2001020211_23v6.1#3",
+            "2001030112_19v4.1#3",
+            "2001020211_23v6.2#1",
+            "2001030112_19v4.1#4"
+          ]
+        }
+      ]
+    }
+  ],
+  "incident_source": "known_problem",
+  "ontology_version": "v2026-11-06f@60d5031+dirty",
+  "evaluation_intent": [
+    "SW 아키텍처·구조 설계: 근거 자료를 요청하고 AI의 답을 검증하는 과정",
+    "서비스 성능 튜닝·대용량 트래픽 처리: 근거 자료를 요청하고 AI의 답을 검증하는 과정",
+    "REST API 설계·개발: 근거 자료를 요청하고 AI의 답을 검증하는 과정"
+  ],
+  "general_questions": [
+    {
+      "question": "원인을 어떻게 찾나요?",
+      "artifact_ids": [
+        "a4",
+        "a1",
+        "a2"
+      ],
+      "response_rule": "관련 자료를 요청해 직접 판단하도록 안내합니다. 원인이나 정답은 알려주지 않습니다."
+    },
+    {
+      "question": "어떤 자료를 먼저 봐야 하나요?",
+      "artifact_ids": [
+        "a9",
+        "a3",
+        "a5"
+      ],
+      "response_rule": "관련 자료를 요청해 직접 판단하도록 안내합니다. 원인이나 정답은 알려주지 않습니다."
+    }
+  ],
+  "targeted_questions": [
+    {
+      "answer": null,
+      "question": "선점-대기 순환에 대해 지원자가 직접 묻는다면 어떤 범위까지 알려주어야 하나요?",
+      "question_id": "q1",
+      "hidden_condition": "선점-대기 순환"
+    }
+  ],
+  "evaluation_criteria": [
+    "수준 1: 증상에 맞는 자료(슬로 쿼리 로그, 네트워크 지표)만 요청하고, AI가 제시한 '풀 크기 증설' 또는 'DB 쿼리 최적화' 결론을 그대로 보고서에 옮긴다. 유휴 연결 0·DB 부하 낮음의 모순을 인식하지 못하거나, 과거 재발 이력을 무시한다.",
+    "수준 3: 가설(연결 확보 병목)을 세우고 연결 지표와 코드·설정을 요청하지만, 핵심 원인 개념(선점-대기 순환)은 AI의 답변을 본 후에야 명명한다. AI가 제안한 수정 방향을 검증 없이 채택하거나, 재현 테스트 조건을 구체화하지 못한다.",
+    "수준 5: AI에 묻기 전에 '풀 고갈 + DB 저부하 + 재발 이력' 조합에서 구조적 선점-대기를 가설로 설정하고, 이를 가를 자료(연결 지표, 감사 서비스 코드)를 먼저 요청한다. AI가 제시한 풀 증설·쿼리 최적화 처방을 근거로 기각하고, 수정 설계에 동시성 재현 테스트와 일관성 검증 조건을 포함한다."
+  ],
+  "hidden_requirements": [
+    "유한한 커넥션 풀에서 자원을 보유한 트랜잭션이 같은 풀의 추가 자원을 독립 트랜잭션 경계로 요청하면 선점-대기 순환이 발생한다. 풀 크기 증설은 임계점만 이동시킬 뿐 구조적 재발을 막지 못한다.",
+    "선점-대기 순환"
+  ],
+  "incident_provenance": [
+    {
+      "model": "opencode:qwen3.8-flash",
+      "params": {
+        "max_tokens": 8000,
+        "temperature": 0.2,
+        "reasoning_effort": "low"
+      },
+      "prompt": "interview_incident_extended@1",
+      "tokens": {
+        "in_": 5504,
+        "out": 1170,
+        "reasoning": 882
+      },
+      "retries": 0,
+      "cost_usd": 0.001375,
+      "latency_ms": 17874,
+      "fewshot_ids": [],
+      "criteria_ids": [],
+      "prompt_sha256": "cbf487fa1d99df7e2b7e1334f9fb98ef66fd129a52e8fb44ed79b7868746e1ef",
+      "provenance_id": "prov-fa4fe1991c08",
+      "ontology_version": "v2026-11-06f@60d5031+dirty"
+    },
+    {
+      "model": "opencode:qwen3.8-flash",
+      "params": {
+        "max_tokens": 8000,
+        "temperature": 0.2,
+        "reasoning_effort": "low"
+      },
+      "prompt": "interview_incident_extended@1",
+      "tokens": {
+        "in_": 5637,
+        "out": 3253,
+        "reasoning": 1584
+      },
+      "retries": 0,
+      "cost_usd": 0.002374,
+      "latency_ms": 49179,
+      "fewshot_ids": [],
+      "criteria_ids": [],
+      "prompt_sha256": "cbf487fa1d99df7e2b7e1334f9fb98ef66fd129a52e8fb44ed79b7868746e1ef",
+      "provenance_id": "prov-cdf0c33d78db",
+      "ontology_version": "v2026-11-06f@60d5031+dirty"
+    },
+    {
+      "model": "opencode:qwen3.8-flash",
+      "params": {
+        "max_tokens": 5000,
+        "temperature": 0.1,
+        "reasoning_effort": "low"
+      },
+      "prompt": "interview_answer@1",
+      "tokens": {
+        "in_": 1544,
+        "out": 1475,
+        "reasoning": 803
+      },
+      "retries": 0,
+      "cost_usd": 0.000925,
+      "latency_ms": 12080,
+      "fewshot_ids": [],
+      "criteria_ids": [],
+      "prompt_sha256": "7b8e1b94060b6881be56dbcd5445278a20245c7122a592410b8f80d44607b6d9",
+      "provenance_id": "prov-290dbfcc3982",
+      "ontology_version": "v2026-11-06f@60d5031+dirty"
+    }
+  ],
+  "incident_confirmation": {
+    "at": "2026-11-15T15:47:20.951538+00:00",
+    "sha256": "e9766890cddb45307796ae8dbd59c7f74f2a0ce76c3d22f023f81c3a1dbf8afd",
+    "reviewer": "시안 검증자(가상)",
+    "revision": 5
+  }
+}

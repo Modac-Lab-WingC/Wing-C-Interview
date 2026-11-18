@@ -14,9 +14,19 @@ from langgraph.graph.state import CompiledStateGraph
 from task_spec.api.deps import PostingsContext
 from task_spec.api.errors import install_error_handlers
 from task_spec.api.launcher import RunLauncher
-from task_spec.api.routers import health, interviews, postings, runs, ui
+from task_spec.api.routers import (
+    builds,
+    health,
+    interviews,
+    postings,
+    pull,
+    runs,
+    ui,
+)
 from task_spec.config import Settings, get_settings
+from task_spec.delivery.sender import DeliverySender
 from task_spec.graph import build_graph, make_checkpointer
+from task_spec.graph.build_approval import build_approval_graph
 from task_spec.interview_store import InterviewStore
 from task_spec.llm.factory import build_llm_client
 from task_spec.logging_setup import configure_logging
@@ -30,6 +40,7 @@ from task_spec.prompting import PromptRegistry
 from task_spec.retrieve import build_retriever
 from task_spec.spec.incidents import load_incidents
 from task_spec.spec.store import CommonTaskStore
+from task_spec.starter.store import PgBuildStore
 
 
 def create_app(
@@ -57,6 +68,19 @@ def create_app(
         common_store = await CommonTaskStore.open(
             app.state.settings.database_url.get_secret_value()
         )
+        # 공통 과제 빌드·전달 묶음 저장소 (#85) — 테이블은 여기서 만든다. 묶음 파일은 settings.images_root
+        app.state.builds = await PgBuildStore.open(
+            app.state.settings.database_url.get_secret_value()
+        )
+        # 승인된 묶음 SFTP 전달 (#116) — API 프로세스 안에서만 보낸다 (builder 는 만들기만)
+        app.state.delivery = DeliverySender(
+            app.state.builds,
+            app.state.settings.images_root,
+            app.state.settings.sftp_targets,
+            app.state.settings.sftp_timeout_seconds,
+        )
+        await app.state.delivery.recover()
+        app.state.common_store = common_store  # 명세 승인 전 공통 과제 확인 (runs.approve_run)
         interview_store = await InterviewStore.open(
             app.state.settings.database_url.get_secret_value()
         )
@@ -80,15 +104,20 @@ def create_app(
                 common_store=common_store,
                 incidents=load_incidents(app.state.settings.incidents_dir),
                 use_cover_letters=app.state.settings.use_cover_letters,
+                feature_task_default=app.state.settings.feature_task_default,
             )
             app.state.launcher = RunLauncher(app.state.graph)
+            # 빌드(시작 코드) 승인 — 실행 그래프와 같은 체크포인터, thread 는 빌드·결과마다 (#130)
+            app.state.build_approval = build_approval_graph(app.state.builds, cp)
             try:
                 yield
             finally:
                 await app.state.launcher.shutdown()
+                await app.state.delivery.shutdown()
                 await app.state.ontology.close()
                 await store.close()
                 await common_store.close()
+                await app.state.builds.close()
                 await interview_store.close()
 
     app = FastAPI(title="task-spec", lifespan=lifespan)
@@ -102,6 +131,8 @@ def create_app(
     install_error_handlers(app)
     app.include_router(runs.router)
     app.include_router(postings.router)
+    app.include_router(builds.router)
+    app.include_router(pull.router)
     app.include_router(interviews.router)
     app.include_router(interviews.handoff_router)
     app.include_router(health.router)
