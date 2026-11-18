@@ -182,6 +182,7 @@ async def search_postings(
     q: Annotated[str, Query(max_length=100)] = "",
     pilot_only: bool = True,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    offset: Annotated[int, Query(ge=0, le=100000)] = 0,
 ) -> list[PostingHit]:
     """회사·직무명·id 로 공고 찾기. 임시 공고(최근 것부터) 다음에 온톨로지 공고. 검색어가 비면 앞에서부터."""
     ctx = getattr(request.app.state, "postings", None)
@@ -189,9 +190,10 @@ async def search_postings(
         raise ServiceUnavailable("공고 찾기가 준비되지 않았습니다 (온톨로지·저장소 미연결)")
     labels = {k: str(v.get("label", "")) for k, v in ctx.lists.subs.items()} if ctx else None
     terms = search_terms(q, labels)
+    window = offset + limit
     hits: list[PostingHit] = []
     if ctx is not None:
-        for r in await ctx.store.search_provisional(terms, limit):
+        for r in await ctx.store.search_provisional(terms, window):
             hits.append(
                 PostingHit(
                     posting_id=r["id"],
@@ -202,9 +204,9 @@ async def search_postings(
                     industry_id=r["industry_id"],
                 )
             )
-    if ontology is not None and len(hits) < limit:
+    if ontology is not None and len(hits) < window:
         for r in await search_positions(
-            ontology, terms, pilot_only=pilot_only, limit=limit - len(hits)
+            ontology, terms, pilot_only=pilot_only, limit=window - len(hits)
         ):
             hits.append(
                 PostingHit(
@@ -218,7 +220,7 @@ async def search_postings(
                     in_pilot=bool(r["in_pilot"]),
                 )
             )
-    return hits
+    return hits[offset:window]
 
 
 @router.get("/{posting_id}")

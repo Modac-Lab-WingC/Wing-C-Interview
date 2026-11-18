@@ -146,12 +146,25 @@ draft_spec 은 선택한 기술 환경과 근거(겹친 언어 / 사용한 enabl
 - 함정·심층 구조: 부서 결정적 사건(`source_incident`)이 모일 때까지 LLM 제안 + 승인자 검토 (`review_flags` 고정 문구).
 - 명세 LLM 판정 모델(평가용): gpt-4.1 (비교 대상 밖).
 
+## 공통 과제 유형 [확정: 2026-11-06] (`spec/kind.py`, `nodes/spec.py choose_kind`)
+
+- `task_kind`: incident(이슈 진단형) / feature(기능 개발형 — 1단계 구현 40분 → 1단계 제출 뒤 2단계 디버깅 20분, `debug_stage`).
+- 우선순위: 승인자 수정 요청의 `task_kind`(revise, 대상 common·all) → 그 공고에서 가장 최근 승인된 판의 유형(`store.approved_kind`)
+  → 기본값 규칙(직군 데이터 파일 `resources/task_kind/<sub>.json`, 주 역량 중 진단 > 만드는 일 때만 incident, 동률 feature, 파일 없는 직군 incident).
+- 기본값 규칙의 feature 는 설정 `feature_task_default`(기본 false, 평가 뒤 켬)가 켜져 있고 `draft_feature_task` 프롬프트가 있을 때만 —
+  아니면 incident + 명세 flag. 승인자 지정·승인된 판이 feature 면 늘 feature (프롬프트·LLM 이 없으면 골격만 + 과제 flag).
+- 기능형 서술: `spec/feature.py draft_feature_task` (이슈형 `draft_task` 루프 재사용, 검사 `check_feature`·고쳐 쓰기·자료 섞기만 다름).
+  확장 슬롯은 `draft_slot` 그대로 — 지원자에게 보이는 부분에 공개 요구·공개 수용 기준을 넣고, 언급 금지 개념에 2단계 원인 개념까지 넣는다.
+- 유형이 다르면 저장 키 `prompt_ref` 가 달라 다른 판이다. 예전 판(유형 없음)은 incident. 설계: `docs/design/feature-task-backend.md`.
+
 ## 공통 과제 서술 [확정: 2026-11-03] (`spec/draft.py`, `prompts/draft_task`)
 
 - 골격(`spec/build.py build_common`) 위에 제목·상황·제출물·심층 구조·표면·함정·관찰 행동·행동 기준(1·3·5)만 LLM 이 쓴다.
   입력은 직군·업종 라벨, 난이도, 시간, 기술 환경, 역량, 수행준거·KSA 본문 — **지원자 필드 없음** (불변식 3).
 - 자동 검증: 행동 기준 인용 id ⊆ 입력 수행준거, 역량마다 1개 이상 인용, `catches_trap` ∈ trap_id,
-  `tech_used`·본문 언어 ⊆ 기술 환경. 어긋나면 사유를 넣어 1회 재요청 → 그래도 어긋나면 잘못된 값만 걷어내고 `review_flags`.
+  `tech_used`·본문 언어 ⊆ 기술 환경. 어긋나면 사유를 넣어 1회 재요청 → 그래도 어긋나면 잘못된 값만 걷어내고 **다시 검사**해
+  `review_flags` 를 둘로 — 고쳐 쓰기가 푼 문제는 "코드가 고침"(`FLAG_DRAFT_REPAIRED`), 남은 문제만 "자동 검증 실패"(`FLAG_DRAFT_INVALID`)
+  [2026-11-15 — 고친 명세를 지우기 전 문제로 실패로 셌다].
   LLM 실패 → 골격만 + `review_flags`.
 - revise: 승인자 `comment` 를 `revision_note` 로 넣는다 (아래 탐지에 걸리면 보내지 않고 `review_flags`).
 - 모델: `opencode:qwen3.8-flash` [확정: 2026-11-03 — test 순위 1.17/4, gpt-5.5 의 1/40 비용]. 근거 `prompts/draft_task/PROMOTIONS.md`.
@@ -244,6 +257,10 @@ draft_spec 은 선택한 기술 환경과 근거(겹친 언어 / 사용한 enabl
 
 ## 승인 (interrupt)
 
+> 빌드(시작 코드) 승인은 실행 그래프가 아니라 **빌드 승인 그래프**(`graph/build_approval.py`, #130)다 — 같은 체크포인터,
+> thread 는 (빌드, 결과)마다 `build-<build_id>-<결과 키>`. 결과가 바뀌면(수리) 옛 thread 의 resume 은 stale 로 끝난다.
+> `finalize_build` 는 DB 승인만, 묶음 approved 다시 쓰기·평가 키트는 builder [확정: 2026-11-12 사용자].
+
 ```python
 from langgraph.types import interrupt, Command
 
@@ -259,7 +276,7 @@ async def approval(state: RunState) -> Command:
 ```
 
 - interrupt 이전에 부작용(저장·외부 호출)을 두지 않는다.
-- 승인 결정에는 `reviewer`, `at`, `comment` 를 남긴다 (명세 `approval` 필드, `context.md` §6).
+- 승인 결정에는 `reviewer`, `at`, `comment` 를 남긴다 (명세 `approval` 필드, `docs/design/task-spec-schema.md`).
 - 자동 승인 경로·타임아웃 승인은 만들지 않는다.
 
 ## 체크포인터

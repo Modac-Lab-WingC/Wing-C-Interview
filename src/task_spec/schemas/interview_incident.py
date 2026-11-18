@@ -20,6 +20,11 @@ class IncidentInterviewInput(Schema):
     conversation_json: str
 
 
+class InterviewFeatureSeedInput(Schema):
+    interview: str
+    template_json: str
+
+
 class IncidentInterviewOutput(Schema):
     incident: PublicIncident | None = None
     conditions: str = ""

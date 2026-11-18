@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="채용 인터뷰의 사례와 기준 답안을 실제 코딩 과제 빌드로 연결한 구현 내용, 실행 검증 결과와 남은 확인 사항입니다.">
+  <title>채용 인터뷰 → 코딩 과제 · 통합 및 실행 검증 보고서</title>
+  <style>
+    :root {
+      --bg: #fff; --surface: #fff; --sunk: #f7f8f9;
+      --ink: #1b1e23; --muted: #5b636e; --line: #e1e4e9;
+      --accent: #e8b05e; --accent-ink: #855610; --accent-soft: #fcf2e2;
+      --ok: #1d7552; --ok-soft: #e5f3ec; --risk: #b42318;
+      --mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111317; --surface: #191c21; --sunk: #14171b;
+        --ink: #e7e9ec; --muted: #a0a8b3; --line: #2a2f36;
+        --accent-ink: #f0c482; --accent-soft: #2e2416;
+        --ok: #6ccb9f; --ok-soft: #14291f; --risk: #f3877b;
+        color-scheme: dark;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 24px; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+      font-size: 15px; line-height: 1.8; word-break: keep-all; overflow-wrap: anywhere;
+      -webkit-text-size-adjust: 100%;
+    }
+    a { color: var(--accent-ink); text-underline-offset: 4px; }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+    .skip { position: absolute; left: 16px; top: -80px; padding: 10px; background: var(--surface); z-index: 2; }
+    .skip:focus { top: 12px; }
+    main { max-width: 1160px; margin: auto; padding: 56px 40px 64px; }
+    h1, h2, h3, p, ol, ul, dl { margin: 0; }
+    h1, h2, h3 { line-height: 1.4; letter-spacing: -.035em; }
+    h1 { font-size: clamp(30px, 4.2vw, 46px); font-weight: 750; margin: 18px 0; }
+    h2 { font-size: 24px; font-weight: 720; }
+    h3 { font-size: 17px; font-weight: 700; }
+    p + p { margin-top: 12px; }
+    strong { font-weight: 700; }
+    code { font-family: var(--mono); font-size: .86em; overflow-wrap: anywhere; }
+    .eyebrow { font-size: 12px; letter-spacing: .12em; color: var(--muted); font-weight: 650; }
+    .meta-line { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+    .date { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .intro { max-width: 760px; font-size: 17px; color: var(--muted); line-height: 1.9; }
+    .intro strong { color: var(--ink); }
+    .status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 26px 0 20px; }
+    .badge { display: inline-flex; align-items: center; gap: 7px; border-radius: 5px; padding: 4px 10px; font-size: 13px; font-weight: 650; }
+    .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .success { background: var(--ok-soft); color: var(--ok); }
+    .review { background: var(--accent-soft); color: var(--accent-ink); }
+    .quiet { color: var(--muted); font-size: 13px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .action { display: inline-flex; min-height: 44px; justify-content: center; align-items: center; padding: 8px 15px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; color: var(--ink); background: var(--surface); font: inherit; font-size: 14px; cursor: pointer; }
+    .action.primary { background: var(--accent); border-color: var(--accent); color: #2b1c05; font-weight: 650; }
+    .action:hover { filter: brightness(.96); text-decoration: none; }
+    .facts { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 24px; margin-top: 32px; padding: 22px 0; border-block: 1px solid var(--line); }
+    .facts dt { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+    .facts dd { margin: 0; font-size: 14px; }
+    section { margin-top: 54px; }
+    .section-head { display: flex; gap: 14px; align-items: baseline; margin-bottom: 18px; }
+    .section-no { color: var(--accent-ink); font: 13px var(--mono); }
+    .section-lead { color: var(--muted); margin: -4px 0 22px; max-width: 800px; }
+    .flow { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .flow li { padding: 18px 12px; border-right: 1px solid var(--line); background: var(--surface); }
+    .flow li:last-child { border-right: 0; }
+    .flow .step-number { font: 12px var(--mono); display: block; color: var(--muted); margin-bottom: 12px; }
+    .flow strong { display: block; font-size: 14px; line-height: 1.6; }
+    .flow .step-status { display: block; margin-top: 12px; font-size: 12px; color: var(--ok); }
+    .flow .current { background: var(--accent-soft); box-shadow: inset 0 3px var(--accent); }
+    .flow .current .step-status { color: var(--accent-ink); font-weight: 700; }
+    .flow .pending { background: var(--sunk); color: var(--muted); }
+    .flow .pending .step-status { color: var(--muted); }
+    .note { margin-top: 16px; color: var(--muted); font-size: 13px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+    .case-block { padding: 22px 24px; border-left: 3px solid var(--accent); background: var(--sunk); border-radius: 0 6px 6px 0; }
+    .case-block h3 { margin-bottom: 10px; }
+    .scope { padding-top: 18px; }
+    .scope h3 { margin-bottom: 8px; }
+    .criteria { list-style: none; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; margin-top: 24px; }
+    .criteria li { padding: 18px 0; border-top: 1px solid var(--line); }
+    .criteria strong { display: block; margin-bottom: 5px; font-size: 15px; }
+    .criteria p { color: var(--muted); font-size: 14px; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+    table { border-collapse: collapse; width: 100%; font-size: 14px; text-align: left; }
+    caption { text-align: left; padding: 14px 18px; background: var(--surface); color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--line); }
+    th, td { padding: 14px 18px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    thead { background: var(--sunk); color: var(--muted); }
+    th { font-weight: 650; }
+    tbody th { font-weight: 600; }
+    tbody tr:last-child > * { border-bottom: 0; }
+    .results { min-width: 640px; }
+    .number { white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--mono); }
+    .pass { color: var(--ok); font-weight: 650; }
+    .label { display: block; color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 4px; }
+    .callout { padding: 18px 22px; margin-top: 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); }
+    .callout h3 { margin-bottom: 6px; }
+    .callout p { color: var(--muted); font-size: 14px; }
+    .changes { margin-top: 24px; }
+    .changes h3 { margin-bottom: 12px; }
+    .changes ul { padding-left: 20px; color: var(--muted); }
+    .changes li + li { margin-top: 8px; }
+    .changes strong { color: var(--ink); }
+    .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: start; }
+    .check-table th, .check-table td { padding-inline: 0; }
+    .check-table thead { background: transparent; }
+    .check-table td { text-align: right; }
+    .check-table tfoot th, .check-table tfoot td { padding-top: 17px; border: 0; font-weight: 700; }
+    .limits { padding: 20px 22px; background: var(--sunk); border-radius: 8px; }
+    .limits h3 { margin-bottom: 10px; }
+    .limits p { font-size: 14px; color: var(--muted); }
+    .next-steps { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+    .next-steps li { display: grid; grid-template-columns: 28px 1fr; gap: 14px; padding: 19px 0; border-bottom: 1px solid var(--line); }
+    .next-steps .index { font: 12px var(--mono); color: var(--accent-ink); padding-top: 5px; }
+    .next-steps h3 { margin-bottom: 5px; }
+    .next-steps p { font-size: 14px; color: var(--muted); }
+    details { margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; padding: 0 20px; }
+    summary { padding: 16px 0; min-height: 48px; cursor: pointer; font-weight: 650; font-size: 14px; }
+    .detail-body { padding: 4px 0 20px; font-size: 14px; }
+    .detail-body dl { display: grid; grid-template-columns: 120px 1fr; gap: 10px 20px; }
+    .detail-body dt { color: var(--muted); }
+    .detail-body dd { margin: 0; min-width: 0; }
+    .detail-body table { margin-top: 18px; }
+    .detail-body th, .detail-body td { padding: 10px 12px; }
+    .source-note { margin-top: 42px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+    .source-note a { color: var(--muted); }
+    @media (max-width: 900px) {
+      .flow { grid-template-columns: 1fr; }
+      .flow li { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 12px; border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 18px; }
+      .flow li:last-child { border-bottom: 0; }
+      .flow .step-number, .flow .step-status { margin: 0; }
+      .flow .current { box-shadow: inset 3px 0 var(--accent); }
+    }
+    @media (max-width: 640px) {
+      main { padding: 28px 20px 40px; }
+      h1 { font-size: 30px; }
+      h2 { font-size: 22px; }
+      .intro { font-size: 16px; }
+      .facts { grid-template-columns: 1fr; gap: 16px; }
+      .two-col, .criteria, .checks { grid-template-columns: 1fr; gap: 18px; }
+      .criteria { gap: 0; }
+      section { margin-top: 38px; }
+      .section-head { gap: 10px; }
+      .case-block { padding: 18px; }
+      .scope { padding-top: 0; }
+      .actions .action { flex: 1 1 140px; }
+      .detail-body dl { grid-template-columns: 1fr; gap: 3px; }
+      .detail-body dd { margin-bottom: 12px; }
+      .table-wrap { margin-inline: -1px; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    @page { size: A4; margin: 16mm; }
+    @media print {
+      :root { --bg: #fff; --surface: #fff; --sunk: #f5f6f7; --ink: #111; --muted: #555; --line: #ccc; --accent-ink: #744600; --accent-soft: #fcf2e2; --ok: #17563b; --ok-soft: #edf5f0; color-scheme: light; }
+      body { font-size: 10pt; line-height: 1.65; }
+      main { max-width: none; padding: 0; }
+      h1 { font-size: 25pt; margin-block: 12px; }
+      h2 { font-size: 16pt; }
+      h3 { font-size: 11pt; }
+      .intro { font-size: 11pt; }
+      .actions, .skip { display: none; }
+      section { margin-top: 28px; }
+      .section-head, h2, h3 { break-after: avoid; }
+      .flow, .case-block, .criteria li, .callout, .limits, .next-steps li { break-inside: avoid; }
+      .flow { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+      .flow li { display: block; padding: 10px 7px; border-bottom: 0; border-right: 1px solid var(--line); }
+      .flow strong, .flow .step-status { font-size: 9pt; }
+      .flow .step-number { margin-bottom: 8px; }
+      .flow .step-status { margin-top: 8px; }
+      .table-wrap { overflow: visible; }
+      .results { min-width: 0; }
+      table { font-size: 10pt; }
+      th, td { padding: 10px; }
+      tr { break-inside: avoid; }
+      thead { display: table-header-group; }
+      details { display: none; }
+      a { color: inherit; }
+      .source-note { font-size: 8pt; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#report">보고서 본문으로 이동</a>
+  <main id="report">
+    <header>
+      <div class="meta-line">
+        <p class="eyebrow">IMPLEMENTATION REPORT</p>
+        <p class="date"><time datetime="2026-11-18">2026. 11. 18.</time> · 로컬 통합 및 실행 검증</p>
+      </div>
+      <h1>채용 인터뷰에서<br>실행 가능한 코딩 과제까지</h1>
+      <p class="intro">인터뷰에서 확인한 사례와 기준 답안을 코딩 명세로 정리하고, <strong>시작 코드·테스트·응시용 및 채점용 이미지까지 만드는 흐름</strong>을 연결했습니다. 스마일게이트 공고 기반 가상 사례로 실제 실행을 확인했습니다.</p>
+      <div class="status-row">
+        <span class="badge success">이미지 제작·실행 검증 완료</span>
+        <span class="badge review">빌드 검토 대기</span>
+        <span class="quiet">지원자 전달 전 승인 필요</span>
+      </div>
+      <div class="actions">
+        <a class="action primary" href="http://127.0.0.1:8876/ui/builds.html#ct-a3ff3c626adf-b7">빌드 결과 열기 ↗</a>
+        <a class="action" href="http://127.0.0.1:8876/ui/interviews.html?interview=int-52879467f01c458799bccd939cea8582&amp;step=9">채용 인터뷰 열기 ↗</a>
+        <button class="action" type="button" onclick="window.print()">인쇄 / PDF 저장</button>
+      </div>
+      <p class="note">화면 링크는 로컬 서버가 실행 중일 때 열립니다. 보고서 본문은 인터넷 연결 없이 읽을 수 있습니다.</p>
+      <dl class="facts">
+        <div><dt>검증한 과제</dt><dd>게임 지식베이스 문서 처리 API</dd></div>
+        <div><dt>실행 환경</dt><dd>Java · Spring Boot · JPA</dd></div>
+        <div><dt>반영한 main / 작업 상태</dt><dd><code>162a142</code> · 로컬 미커밋</dd></div>
+      </dl>
+    </header>
+
+    <section aria-labelledby="flow-heading">
+      <div class="section-head"><span class="section-no">01</span><h2 id="flow-heading">인터뷰와 실제 빌드를 연결했습니다</h2></div>
+      <p class="section-lead">명세 승인을 마친 인터뷰에서 ‘코딩 과제 생성’을 누르면 빌드 화면으로 이동합니다. 시작 코드와 테스트를 검증한 뒤 이미지 묶음을 만들고, 담당자의 빌드 검토를 기다립니다.</p>
+      <ol class="flow" aria-label="이번 사례의 과제 생성 진행 상태">
+        <li><span class="step-number">01</span><strong>사례·답안<br>확인</strong><span class="step-status">완료</span></li>
+        <li><span class="step-number">02</span><strong>코딩 명세<br>작성</strong><span class="step-status">완료</span></li>
+        <li><span class="step-number">03</span><strong>명세<br>승인</strong><span class="step-status">완료</span></li>
+        <li><span class="step-number">04</span><strong>시작 코드·<br>테스트 생성</strong><span class="step-status">완료</span></li>
+        <li><span class="step-number">05</span><strong>이미지 제작·<br>실행 검증</strong><span class="step-status">완료</span></li>
+        <li class="current" aria-current="step"><span class="step-number">06</span><strong>빌드<br>검토</strong><span class="step-status">현재 단계</span></li>
+        <li class="pending"><span class="step-number">07</span><strong>지원자<br>전달</strong><span class="step-status">대기</span></li>
+      </ol>
+      <p class="note">기존 인터뷰의 9단계 탐색과 입력 보존 흐름은 유지했습니다. 인터뷰 명세 승인과 생성된 빌드 승인은 별도입니다.</p>
+      <div class="changes">
+        <h3>이번에 연결한 내용</h3>
+        <ul>
+          <li><strong>인터뷰 → 생성 재료:</strong> <code>interview_text</code>와 <code>answer_text</code>를 LLM이 실행 환경에 맞는 기능형 재료로 정리합니다.</li>
+          <li><strong>명세 → 빌드:</strong> 공통 과제를 정식 저장하고, 인터뷰 승인과 공통 명세 승인을 같은 DB 트랜잭션에서 처리합니다.</li>
+          <li><strong>승인 → 작업 큐:</strong> 승인된 판본으로 빌드를 요청하며, 이미 진행 중이거나 검토 가능한 빌드는 같은 결과로 연결합니다.</li>
+          <li><strong>원문 보존:</strong> 사례 JSON의 네 필드는 유지하고, 생성 재료·검증 근거·승인 기록은 별도로 관리합니다.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section aria-labelledby="case-heading">
+      <div class="section-head"><span class="section-no">02</span><h2 id="case-heading">가상 사례에서 확인한 성공 기준</h2></div>
+      <div class="two-col">
+        <div class="case-block">
+          <h3>‘완료’인데 검색되지 않는 문서</h3>
+          <p>문서를 처리한 뒤 완료로 표시되지만, 일부 문서의 고유 문장이 검색되지 않는 상황입니다. 본문 추출이 끝난 시점에 완료로 바꾸고, 뒤이어 실행하는 임베딩·색인 저장의 실패를 상태에 반영하지 않는 구조를 사례로 사용했습니다.</p>
+        </div>
+        <div class="scope">
+          <h3>코딩 과제의 실행 범위</h3>
+          <p>사전 추출된 본문 텍스트를 JSON으로 받아 처리·상태 조회·검색·이력 조회 API를 구현합니다. 실제 PDF 파싱과 외부 임베딩 서비스 호출은 범위에서 제외했습니다.</p>
+          <p class="quiet">MVP에서는 실제 로그·지표 파일을 첨부받지 않고, 인터뷰를 바탕으로 생성한 예시 자료를 사용합니다.</p>
+        </div>
+      </div>
+      <ol class="criteria">
+        <li><strong>01. 완료 상태의 정확성</strong><p>필요한 색인이 저장되어 검색 가능한 문서만 완료로 표시하고, 색인 저장 실패는 실패 상태로 확인할 수 있어야 합니다.</p></li>
+        <li><strong>02. 재시도 후 중복 방지</strong><p>같은 문서 ID·버전·문단을 다시 처리해도 검색용 레코드가 한 번씩만 남아야 합니다.</p></li>
+        <li><strong>03. 정상 문서 보호</strong><p>실패한 문서를 복구하는 동안 다른 정상 문서의 검색 결과가 삭제되거나 바뀌면 안 됩니다.</p></li>
+        <li><strong>04. 실패와 복구 이력</strong><p>실패 단계·결과·시각을 확인하고, 재시도 뒤 새로운 성공 이력이 추가되며 이전 실패 기록도 보존되어야 합니다.</p></li>
+      </ol>
+      <p class="note">이 과제는 API 구현과 상태·재시도 처리의 정확성을 확인합니다. 공고의 AI 에이전트·MCP, LLM·RAG 역량은 별도 평가가 필요합니다.</p>
+    </section>
+
+    <section aria-labelledby="results-heading">
+      <div class="section-head"><span class="section-no">03</span><h2 id="results-heading">올바른 해법은 통과하고, 문제 구현은 구분됐습니다</h2></div>
+      <p class="section-lead">실제 제작한 채점용 이미지에서 네트워크를 차단하고 실행했습니다. 공개 검사는 기본 기능을, 숨은 검사는 실패·재시도 등 문제 상황의 성공 기준을 확인합니다.</p>
+      <div class="table-wrap" role="region" aria-label="제출물별 실행 검증 결과" tabindex="0">
+        <table class="results">
+          <caption>최종 빌드의 실제 채점 결과 · 공개 검사에는 저장 확인 검사도 포함</caption>
+          <thead><tr><th scope="col">실행한 제출물</th><th scope="col">공개 검사</th><th scope="col">숨은 검사</th><th scope="col">결과 해석</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">시작 코드<span class="label">지원자가 구현을 시작하는 상태</span></th><td class="number">1 / 7</td><td class="number">0 / 4</td><td>핵심 기능이 미구현된 상태를 확인</td></tr>
+            <tr><th scope="row">흔한 잘못된 구현<span class="label">완료를 먼저 표시하고 색인을 저장</span></th><td class="number">7 / 7</td><td class="number">1 / 4</td><td>실패 상태·중복·이력 검사에서 탈락</td></tr>
+            <tr><th scope="row">허용 해법 d1<span class="label">필수 처리 단계의 성공 후 완료 전환</span></th><td class="number pass">7 / 7</td><td class="number pass">4 / 4</td><td class="pass">모든 공개·숨은 검사 통과</td></tr>
+            <tr><th scope="row">허용 해법 d2<span class="label">색인을 만든 뒤 원자적으로 반영</span></th><td class="number pass">7 / 7</td><td class="number pass">4 / 4</td><td class="pass">모든 공개·숨은 검사 통과</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">모든 제출물에서 기존 테스트와 채점 하네스 자체 점검은 통과했습니다. 시작 코드와 잘못된 구현의 문제 검사가 실패하는 것은 의도한 결과입니다.</p>
+      <div class="callout">
+        <h3>실제 실행 중 검증 코드도 교정했습니다</h3>
+        <p>첫 생성에는 접수 단계에 오류를 주입하는 문제, 비동기 결과를 기다리지 않는 문제, 성공 기준에 없는 조건을 요구하는 문제가 있었습니다. 실제 색인 저장 단계에 실패를 주입하고 조회 결과를 기다리도록 고쳤습니다. 정상 문서 보호 기준의 유일한 검사가 빠지지 않도록 수리 로직도 보완했습니다.</p>
+        <p><strong>이번 결과에는 생성된 검증 코드의 교정이 포함됩니다.</strong> 수정 없이 한 번에 자동 생성된 결과를 뜻하지는 않습니다.</p>
+      </div>
+      <div class="changes">
+        <h3>추가로 확인한 검증 범위</h3>
+        <ul>
+          <li>이전 빌드 <code>b6</code>에서는 Gemini로 공개 요구를 어기는 변형 9개를 만들고 실행했습니다. 첫 실행은 5개 탐지·3개 통과·1개 무효였으며, 놓친 조건에 대해 공개 테스트를 추가했습니다.</li>
+          <li>최종 <code>b7</code>은 같은 코드·공개 테스트·계약의 검증 결과를 재사용하고, 재시도 후 <strong>새 성공 이력</strong>을 확인하는 단언을 추가했습니다. 변경된 조합을 다시 실행하고 구성 해시를 대조한 뒤 이미지를 재제작했습니다.</li>
+          <li>입력 조건 일부와 상태 조회의 변별력은 담당자 검토 표시로 남아 있습니다. 최종 재빌드의 추가 LLM 호출 비용 0은 앞선 생성 결과의 재사용을 뜻합니다.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section aria-labelledby="regression-heading">
+      <div class="section-head"><span class="section-no">04</span><h2 id="regression-heading">관련 회귀 검사 1,233개가 통과했습니다</h2></div>
+      <div class="checks">
+        <div>
+          <table class="check-table">
+            <thead><tr><th scope="col">검사 범위</th><th scope="col">통과</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">단위·API·빌더·스키마·명세·프롬프트</th><td class="number">1,195</td></tr>
+              <tr><th scope="row">실제 PostgreSQL 생성·승인·빌드 연결</th><td class="number">7</td></tr>
+              <tr><th scope="row">화면 상태·단계 이동</th><td class="number">31</td></tr>
+            </tbody>
+            <tfoot><tr><th scope="row">합계</th><td class="number pass">1,233</td></tr></tfoot>
+          </table>
+          <p class="note">새 연결부 등 7개 파일의 타입 검사, 수정 코드의 Ruff 및 Git 공백 오류 검사도 통과했습니다.</p>
+        </div>
+        <div class="limits">
+          <h3>전체 저장소 검사와 구분할 항목</h3>
+          <p>별도의 넓은 타입 검사에는 기존 빌드·수리 모듈의 오류 10건이 남아 있습니다. 이전 전체 테스트에서는 macOS에 없는 Linux Noto CJK 폰트 경로 때문에 OCR 관련 9건이 실패했습니다.</p>
+          <p>위 1,233개는 이번 연결과 관련된 검사 결과이며, 전체 저장소의 모든 검사가 통과했다는 의미는 아닙니다.</p>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="next-heading">
+      <div class="section-head"><span class="section-no">05</span><h2 id="next-heading">지원자에게 전달하기 전 남은 일</h2></div>
+      <p class="section-lead">이미지 제작은 끝났고 빌드는 검토 대기 상태입니다. 승인이나 지원자 전달은 수행하지 않았습니다.</p>
+      <ol class="next-steps">
+        <li><span class="index">01</span><div><h3>빌드 검토 표시를 확인하고 승인</h3><p>문제 내용, 허용 해법, 자동 검증이 충분하지 않은 조건을 확인합니다. 공고의 AI 관련 역량을 이 Java API 과제로 직접 평가하지 않는 점도 함께 판단해야 합니다.</p></div></li>
+        <li><span class="index">02</span><div><h3>온톨로지를 고정 판본으로 확정</h3><p>현재 로컬 DB 판본은 <code>v2026-11-06f@60d5031+dirty</code>입니다. 실제 전달에 필요한 고정 판본과 묶음 확정 절차를 적용해야 합니다.</p></div></li>
+        <li><span class="index">03</span><div><h3>전달 대상을 설정하고 응시 서비스로 제공</h3><p>응시용 묶음과 채점용 묶음을 각각의 수신 대상에 연결합니다. 기존 <code>/builds</code>·<code>/pull</code> 전달 경로를 사용하며, 현재 로컬 환경에는 전달 대상이 등록되어 있지 않습니다.</p></div></li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="appendix-heading">
+      <div class="section-head"><span class="section-no">06</span><h2 id="appendix-heading">구현·산출물 참조</h2></div>
+      <p class="section-lead">실무 검토에 필요한 결과를 본문에 정리하고, 개발자용 식별자와 저장 위치는 아래에 모았습니다.</p>
+      <details>
+        <summary>브랜치와 검증한 판본</summary>
+        <div class="detail-body">
+          <dl>
+            <dt>통합 브랜치</dt><dd><code>feature/interview-materials-integration</code></dd>
+            <dt>반영한 main</dt><dd><code>162a142</code></dd>
+            <dt>기존 작업 보존</dt><dd>원래 인터뷰 작업 공간과 로컬 main의 HEAD <code>82b178f</code> 유지</dd>
+            <dt>변경 상태</dt><dd>로컬 미커밋 · 검증에는 별도 테스트 DB 사용</dd>
+            <dt>검증 인터뷰</dt><dd><code>int-52879467f01c458799bccd939cea8582</code></dd>
+            <dt>원본 인터뷰</dt><dd><code>int-d283bb64151f4514a0df6842e76d5e25</code> · 원본 답변과 승인 상태 보존</dd>
+            <dt>승인 판본</dt><dd>승인 스냅샷 7 · 현재 인터뷰 판본 8</dd>
+            <dt>공통 명세</dt><dd><code>ct-a3ff3c626adf</code></dd>
+            <dt>최종 빌드</dt><dd><code>ct-a3ff3c626adf-b7</code> · <code>review</code></dd>
+            <dt>템플릿</dt><dd><code>backend/java-spring-boot3-jpa@v4</code></dd>
+          </dl>
+        </div>
+      </details>
+      <details>
+        <summary>유지한 사례 스키마와 이미지 묶음</summary>
+        <div class="detail-body">
+          <p>사례 JSON의 네 필드는 그대로 유지했습니다. 생성 재료 <code>feature_seed</code>, 실행 환경 <code>template_id</code>, 검증·승인 기록은 사례 원문과 구분해 관리합니다.</p>
+          <table>
+            <thead><tr><th scope="col">필드</th><th scope="col">내용</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>case_id</code></th><td>UUID 사례 식별자</td></tr>
+              <tr><th scope="row"><code>interview_text</code></th><td>문제 상황과 확인한 방법·근거</td></tr>
+              <tr><th scope="row"><code>answer_text</code></th><td>성공 기준, 올바른 해법과 함정 판별에 필요한 기준 답안</td></tr>
+              <tr><th scope="row"><code>is_trap</code></th><td>실패한 첫 대응에 해당하는 사례인지 구분</td></tr>
+            </tbody>
+          </table>
+          <p class="note">이미지 묶음 저장 위치: <code>data/images/ct-a3ff3c626adf-b7/{candidate,grader}/</code></p>
+          <p class="note">응시용·채점용 이미지 압축 파일, descriptor, SHA256SUMS 및 지원자 README를 저장했습니다. descriptor는 <code>mock: false</code>, <code>approval: pending</code>입니다. 묶음은 로컬 파일로, 관리 키와 해시는 DB에 기록합니다.</p>
+          <p class="note">v4 템플릿의 프로젝트와 하네스는 v2/v3와 바이트 단위로 동일하며, 생성 지침의 모순을 정리했습니다.</p>
+        </div>
+      </details>
+    </section>
+
+    <div class="source-note">
+      <p>자료 기준: 2026년 11월 18일 실제 빌드 기록 및 관련 테스트 결과. 스마일게이트 공고 기반 가상 사례로 검증했습니다.</p>
+      <p>원문: <a href="CODING_BUILD_REPORT.md">실행 검증 기록 (Markdown)</a> · 이 HTML은 외부 폰트·스크립트·이미지 없이 열리는 독립 파일입니다.</p>
+    </div>
+  </main>
+</body>
+</html>

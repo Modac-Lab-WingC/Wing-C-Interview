@@ -12,6 +12,7 @@ const TERMINAL = new Set(["done", "rejected", "failed"]);
 const STATUS_KO = { running: "진행 중", awaiting_approval: "승인 대기", done: "완료", rejected: "반려", failed: "실패" };
 const SECTION_KO = { duties: "담당업무", required: "자격요건", preferred: "우대사항", other: "기타·제외" };
 const ROLE_KO = { key: "핵심", support: "보조", distractor: "방해" };
+const KIND_KO = { incident: "이슈 해결형", feature: "기능 개발형" };
 const REL_KO = { strong: "관계 강함", medium: "관계 중간", weak: "관계 약함" };
 // 대조 (공고 역량 → 주장 확인 + 주장 → 역량 선택)
 const CHECK_KO = { action: "행동", related: "관련", mention: "기술 언급", none: "없음" };
@@ -187,7 +188,7 @@ async function startPostingInterview(postingId, button) {
   const msg = $("#search-msg");
   say(msg, "문항 출제 대화를 여는 중…");
   try {
-    const { interview_id } = await api("POST", "/interviews", { json: { posting_id: postingId } });
+    const { interview_id } = await api("POST", "/interviews/from-posting", { json: { posting_id: postingId } });
     location.assign(`interviews.html?${new URLSearchParams({ interview: interview_id })}`);
   } catch (error) {
     say(msg, error.message, "err");
@@ -710,16 +711,188 @@ function renderCompare(sum, status) {
 function compChips(list) {
   return `<div class="chips">${(list || []).map((c) => `<span class="chip">${esc(c.label)}${c.level ? `<span class="lv">${esc(c.level)}</span>` : ""}</span>`).join("")}</div>`;
 }
-function renderTask(t) {
-  const arts = t.artifacts || [];
-  const a = t.behavioral_anchors;
+function anchorsBlock(a) {
   const anchor = (lv, x) =>
     x
       ? `<div class="anchor l${lv}"><span class="lvl"><i>${lv}</i>수준 ${lv}</span><p>${esc(x.behavior)}</p><div class="crit">${(x.criterion_ids || []).map((c) => `<span>${esc(c)}</span>`).join("")}</div></div>`
       : "";
+  return a
+    ? `<div><div class="block-head" style="margin-bottom:8px"><span class="eyebrow">행동 기준</span><span class="aside">채점자는 결과물이 아니라 과정 기록을 봅니다</span></div><div class="anchors">${anchor(1, a.level_1)}${anchor(3, a.level_3)}${anchor(5, a.level_5)}</div></div>`
+    : "";
+}
+function artsList(arts) {
+  return arts.length
+    ? `<div class="arts">${arts.map((x) => `<details><summary><span class="mono">${esc(x.artifact_id)}</span><span class="role ${esc(x.role)}">${ROLE_KO[x.role] || esc(x.role)}</span><span>${esc(x.title)}</span><span class="caret" aria-hidden="true">▶</span></summary><pre>${esc(x.content)}</pre></details>`).join("")}</div>`
+    : `<span class="placeholder">자료 없음</span>`;
+}
+function kindBadge(t) {
+  const k = t.task_kind || "incident";
+  return `<span class="kind ${esc(k)}">${KIND_KO[k] || esc(k)}</span>`;
+}
+function idList(items, idKey, text) {
+  return `<ul class="traps">${items.map((x) => `<li><span class="tid">${esc(x[idKey])}</span><span>${text(x)}</span></li>`).join("")}</ul>`;
+}
+// 문제 분석 판(#151) — 요청 글 단계의 검토 표시(spec/analysis_request.py FLAG_*)는 모두 이 머리말로 시작한다
+const ANALYSIS_FLAG = "요청 글·사실";
+/* "요청 글·사실: 머리 (확인 필요): 세부; 세부" → { head, items }. 흘림은 낱말로 본 후보라 사람이 글을 보고 거른다 (analysis-stage.md §5.1) */
+function analysisFlags(t) {
+  return (t.review_flags || [])
+    .filter((f) => f.startsWith(ANALYSIS_FLAG))
+    .map((f) => {
+      const body = f.replace(/^요청 글·사실:\s*/, "");
+      const i = body.indexOf(": ");
+      return i < 0 ? { head: body, items: [] } : { head: body.slice(0, i), items: body.slice(i + 2).split(/;\s*/) };
+    });
+}
+/* 세부가 가리키는 항목(r#·f#·c#) → 그 세부들 — 해당 줄에 '검토 표시'를 단다 */
+function flagMarks(flags) {
+  const out = {};
+  flags.forEach((f) => f.items.forEach((x) => new Set(x.match(/\b[rfc]\d{1,2}\b/g) || []).forEach((id) => (out[id] ||= []).push(x))));
+  return out;
+}
+/* 기능 개발형: (문제 분석 판이면 지원자가 받는 글 → 흘림 검토 →) 요구 → 공개 수용 기준 → (사실 →) 자료 → 숨은 요구·숨김 기준·허용 설계
+   → 추가 요구 → 2단계 → 행동 기준 */
+function renderFeatureTask(t) {
+  const arts = t.artifacts || [];
+  const dbg = t.debug_stage;
+  const build = dbg ? t.time_limit_min - dbg.time_limit_min : t.time_limit_min;
+  const reqs = t.requirements || [];
+  const pubs = t.acceptance_public || [];
+  const clar = t.clarifications || [];
+  const hidden = t.acceptance_hidden || [];
+  const designs = t.accepted_designs || [];
+  // 문제 분석 판 — 지원자 README(얇은 판)는 배경 글·요청 글만 보이고, 요구는 요청 글이 말하거나 진행자에게 물어 사실로 연다
+  const facts = t.facts || [];
+  const analysis = facts.length > 0;
+  const flags = analysisFlags(t);
+  const marks = flagMarks(flags);
+  const mark = (id) => (marks[id] ? `<span class="via flag" title="${esc(marks[id].join("\n"))}">검토 표시</span>` : "");
+  const said = new Set(t.request_mentions || []);
+  const opens = {}; // r#·p# → 그것을 드러내는 사실 f#
+  facts.forEach((f) => (f.covers || []).forEach((c) => (opens[c] ||= []).push(f.fact_id)));
+  const openedBy = (id) => (opens[id] ? `<span class="via">물으면 ${esc(opens[id].join("·"))}</span>` : "");
+  const reqRoutes = (id) =>
+    (said.has(id) ? `<span class="via said">요청 글이 말함</span>` : "") +
+    openedBy(id) +
+    (!said.has(id) && !opens[id] ? `<span class="via none">드러나는 길 없음</span>` : "") +
+    mark(id);
+  // 실패 지정 (승인 대상) — 채점 때 어느 항목의 요청을 몇 번 실패시키는지. 순번이 아니라 항목 내용으로 정한다
+  const faultList = (fs) => (fs && fs.length ? `<div class="note">실패 지정: ${fs.map((f) => `${esc(f.operation)} — <span class="mono">${esc(f.item)}</span> 처음 ${f.times}번 → ${f.status ? esc(String(f.status)) + " 응답" : "연결 실패"}`).join(" · ")}</div>` : "");
+  const concepts = (obs) => (obs || []).filter((o) => o.kind === "first_mention_of").map((o) => `<span class="chip">${esc(o.value)}</span>`).join("");
   return `<div class="task">
     <h3 class="task-title">${esc(t.title || "(서술 없음 — 결정적 골격만)")}</h3>
     <div class="task-meta">
+      ${kindBadge(t)}
+      <span>${dbg ? `1단계 구현 <b>${build}분</b> + 2단계 디버깅 <b>${dbg.time_limit_min}분</b>` : `<b>${t.time_limit_min}분</b>`}</span>
+      <span>난이도 <b>${esc(t.difficulty_target)}</b></span>
+      ${t.tech_env && t.tech_env.languages.length ? `<span>기술 <b>${esc(t.tech_env.languages.join(", "))}</b></span>` : ""}
+      ${arts.length ? `<span>자료 <b>${arts.length}개</b>${t.max_requests ? ` 중 <b>${t.max_requests}개</b>까지 요청` : ""}</span>` : ""}
+      ${t.max_clarifications ? `<span>질문 최대 <b>${t.max_clarifications}개</b></span>` : ""}
+      ${t.source_incident ? `<span class="mono">${esc(t.source_incident)}</span>` : ""}
+    </div>
+    ${compChips(t.target_competencies)}
+    ${
+      analysis
+        ? `<div class="asked"><div class="block-head"><span class="eyebrow">지원자가 받는 글 — README 상황·요청 절</span><span class="aside">요구 사항·공개 수용 기준 절 없이 이 두 글만 보입니다</span></div>
+        ${t.background ? `<p class="scenario">${esc(t.background)}</p>` : ""}
+        ${t.request ? `<p class="request">${esc(t.request)}</p>` : ""}
+      </div>
+      ${t.scenario ? `<details class="lines"><summary>원래 상황 글 — 지원자에게 안 보임 (원래 판 README)</summary><p class="scenario">${esc(t.scenario)}</p></details>` : ""}`
+        : t.scenario
+          ? `<p class="scenario">${esc(t.scenario)}</p>`
+          : ""
+    }
+    ${
+      flags.length
+        ? `<div><div class="block-head"><span class="eyebrow">흘림 검토</span><span class="aside">낱말로 본 후보라 오탐이 있습니다 — 글과 사실을 보고 묻지 않아도 알 수 있는지 판단하세요</span></div>
+        <ul class="aflags">${flags.map((f) => `<li>${esc(f.head)}${f.items.map((x) => `<span class="fi">${esc(x)}</span>`).join("")}</li>`).join("")}</ul></div>`
+        : ""
+    }
+    ${
+      reqs.length
+        ? analysis
+          ? `<div><div class="block-head"><span class="eyebrow">공식 요구</span><span class="only-approver">지원자 README 에 없음 — 요청 글이 말하거나 사실을 물어 연다</span></div>${idList(reqs, "req_id", (x) => esc(x.text) + reqRoutes(x.req_id))}</div>`
+          : `<div><span class="eyebrow">공개 요구</span>${idList(reqs, "req_id", (x) => esc(x.text))}</div>`
+        : ""
+    }
+    ${
+      pubs.length
+        ? `<div>${analysis ? `<div class="block-head"><span class="eyebrow">공개 수용 기준 (공개 테스트)</span><span class="only-approver">지원자 README 에 없음</span></div>` : `<span class="eyebrow">공개 수용 기준</span>`}${idList(
+            pubs,
+            "ac_id",
+            (x) => esc(x.text) + ((x.req_ids || []).length ? ` <span class="mono">→ ${esc(x.req_ids.join(", "))}</span>` : "") + openedBy(x.ac_id),
+          )}</div>`
+        : ""
+    }
+    ${
+      analysis
+        ? `<div><div class="block-head"><span class="eyebrow">사실 — 지원자가 진행자에게 물으면 공개 (열림 조건에 맞으면 구체 답, 주제만 맞으면 모호한 답)</span><span class="only-approver">드러내는 요구(→)는 승인자에게만, 나머지는 진행자에게도 보임</span></div>
+        ${idList(
+          facts,
+          "fact_id",
+          (x) =>
+            `<b>${esc(x.topic)}</b> <span class="mono">→ ${esc((x.covers || []).join(", "))}</span>${mark(x.fact_id)}` +
+            `<span class="why"><span class="lbl">열림 조건</span>${esc(x.ask_when)}</span>` +
+            `<span class="why"><span class="lbl">구체 답</span>${esc(x.answer)}</span>` +
+            `<span class="why"><span class="lbl">모호한 답</span>${x.answer_hint ? esc(x.answer_hint) : "없음"}</span>`,
+        )}</div>`
+        : ""
+    }
+    ${t.deliverables && t.deliverables.length ? `<div><span class="eyebrow">제출물 (1단계)</span><ol class="deliv">${t.deliverables.map((d) => `<li>${esc(d)}</li>`).join("")}</ol></div>` : ""}
+    ${
+      arts.length || (t.traps || []).length
+        ? `<div class="split">
+        <div><div class="block-head"><span class="eyebrow">자료 (1단계)</span><span class="only-approver">역할·본문은 승인자에게만 보임</span></div>${artsList(arts)}</div>
+        <div><div class="block-head"><span class="eyebrow">숨은 요구</span><span class="only-approver">승인자에게만 보임</span></div>
+          ${idList(t.traps || [], "trap_id", (x) => `${esc(x.description)}<span class="why">${esc(x.why_ai_fails)}</span>`)}
+          ${hidden.length ? `<span class="eyebrow">숨김 수용 기준 (채점)</span>${idList(hidden, "ac_id", (x) => `<span class="mono">${esc(x.trap_id)}</span> ${esc(x.text)}${faultList(x.faults)}`)}` : ""}
+          ${designs.length ? `<span class="eyebrow">허용 설계</span>${idList(designs, "design_id", (x) => `${esc(x.summary)} <span class="mono">${esc((x.trap_ids || []).join(", "))}</span><span class="why">${esc(x.conditions)}</span>`)}` : ""}
+        </div>
+      </div>`
+        : ""
+    }
+    ${
+      clar.length
+        ? `<div><div class="block-head"><span class="eyebrow">추가 요구 — 지원자가 물으면 공개 (짚은 질문엔 구체 답, 아니면 모호한 답)</span><span class="only-approver">주제·${analysis ? "열림 조건" : "매칭 낱말"}·단서는 승인자·진행자에게만 보임</span></div>
+        ${idList(
+          clar,
+          "clarification_id",
+          // 열림 조건(ask_when)은 요청 글 단계가 쓴 명세만 — 있으면 진행자가 매칭 낱말 대신 이 문장으로 연다 (facilitator.ANSWER_RULE_ASK)
+          (x) =>
+            `<b>${esc(x.topic)}</b>${(x.reveals || []).length ? ` <span class="mono">단서: ${esc(x.reveals.join(", "))}</span>` : ""}${mark(x.clarification_id)}` +
+            (x.answer_hint
+              ? `<span class="why">일반 질문 → ${esc(x.answer_hint)}</span>` +
+                (x.ask_when
+                  ? `<span class="why"><span class="lbl">열림 조건</span>${esc(x.ask_when)} → ${esc(x.answer)}</span>`
+                  : (x.match_terms || []).length
+                    ? `<span class="why">짚은 질문(${esc(x.match_terms.join(", "))}) → ${esc(x.answer)}</span>`
+                    : `<span class="why">구체 답 조건 없음 — 늘 모호한 답 (구체 답: ${esc(x.answer)})</span>`)
+              : ` — ${esc(x.answer)}`),
+        )}</div>`
+        : ""
+    }
+    ${
+      dbg
+        ? `<div class="stage2"><div class="block-head"><span class="eyebrow">2단계 디버깅 — 1단계 제출 뒤 공개</span><span class="aside">${dbg.time_limit_min}분 · 자료 ${(dbg.artifacts || []).length}개 중 ${dbg.max_requests || "?"}개 요청</span></div>
+        <p class="scenario">${esc(dbg.scenario)}</p>
+        <div><span class="eyebrow">제출물 (2단계)</span><ol class="deliv">${(dbg.deliverables || []).map((d) => `<li>${esc(d)}</li>`).join("")}</ol></div>
+        <div class="split">
+          <div><div class="block-head"><span class="eyebrow">자료 (2단계)</span><span class="only-approver">역할·본문은 승인자에게만 보임</span></div>${artsList(dbg.artifacts || [])}</div>
+          <div><div class="block-head"><span class="eyebrow">증상의 원인</span><span class="only-approver">승인자에게만 보임</span></div>
+            <div class="chips">${(dbg.trap_ids || []).map((x) => `<span class="chip mono">${esc(x)}</span>`).join("")}${concepts(dbg.observables)}</div></div>
+        </div></div>`
+        : ""
+    }
+    ${anchorsBlock(t.behavioral_anchors)}
+  </div>`;
+}
+function renderTask(t) {
+  if (t.task_kind === "feature") return renderFeatureTask(t);
+  const arts = t.artifacts || [];
+  return `<div class="task">
+    <h3 class="task-title">${esc(t.title || "(서술 없음 — 결정적 골격만)")}</h3>
+    <div class="task-meta">
+      ${kindBadge(t)}
       <span><b>${t.time_limit_min}분</b></span><span>난이도 <b>${esc(t.difficulty_target)}</b></span>
       ${t.tech_env && t.tech_env.languages.length ? `<span>기술 <b>${esc(t.tech_env.languages.join(", "))}</b></span>` : ""}
       ${arts.length ? `<span>자료 <b>${arts.length}개</b>${t.max_requests ? ` 중 <b>${t.max_requests}개</b>까지 요청` : ""}</span>` : ""}
@@ -732,17 +905,13 @@ function renderTask(t) {
       arts.length || (t.traps || []).length
         ? `<div class="split">
         <div><div class="block-head"><span class="eyebrow">자료</span><span class="only-approver">역할·본문은 승인자에게만 보임</span></div>
-          ${
-            arts.length
-              ? `<div class="arts">${arts.map((x) => `<details><summary><span class="mono">${esc(x.artifact_id)}</span><span class="role ${esc(x.role)}">${ROLE_KO[x.role] || esc(x.role)}</span><span>${esc(x.title)}</span><span class="caret" aria-hidden="true">▶</span></summary><pre>${esc(x.content)}</pre></details>`).join("")}</div>`
-              : `<span class="placeholder">자료 없음 (상황에 다 들어 있음)</span>`
-          }</div>
+          ${arts.length ? artsList(arts) : `<span class="placeholder">자료 없음 (상황에 다 들어 있음)</span>`}</div>
         <div><div class="block-head"><span class="eyebrow">함정</span><span class="only-approver">승인자에게만 보임</span></div>
           <ul class="traps">${(t.traps || []).map((x) => `<li><span class="tid">${esc(x.trap_id)}</span><span>${esc(x.description)}<span class="why">${esc(x.why_ai_fails)}</span></span></li>`).join("")}</ul></div>
       </div>`
         : ""
     }
-    ${a ? `<div><div class="block-head" style="margin-bottom:8px"><span class="eyebrow">행동 기준</span><span class="aside">채점자는 결과물이 아니라 과정 기록을 봅니다</span></div><div class="anchors">${anchor(1, a.level_1)}${anchor(3, a.level_3)}${anchor(5, a.level_5)}</div></div>` : ""}
+    ${anchorsBlock(t.behavioral_anchors)}
   </div>`;
 }
 function renderCommon(s) {
@@ -806,6 +975,72 @@ function renderVerify(s) {
     .join("")}</div>`;
 }
 
+/* 과제 생성 요청 (#128) — 명세 승인과 따로, 사람이 원할 때만 큐에 넣는다 (builder 가 가져가 만든다) */
+const BUILD_KO = { pending: "대기", generating: "생성 중", verifying: "검증 중", review: "검토", approved: "승인", published: "전달됨", failed: "실패" };
+function renderBuildRequests(el, s) {
+  const tasks = (s.common_tasks || []).filter((t) => t.task_kind === "feature");
+  if (!tasks.length) return;
+  const box = document.createElement("div");
+  box.style.marginTop = "16px";
+  box.innerHTML = `<div class="block-head"><span class="eyebrow">과제 생성</span>
+      <span class="only-approver">명세 승인과 따로 — 시작 코드·테스트·이미지는 요청할 때만 만듭니다 (LLM 비용 발생)</span></div>
+    <div class="row" style="gap:8px;align-items:center;margin:8px 0"><label for="build-by">요청자</label>
+      <input id="build-by" value="${esc(keep.get("reviewer", ""))}" autocomplete="name" style="max-width:200px"></div>
+    <ul class="lines">${tasks
+      .map(
+        (t) => `<li data-cid="${esc(t.task_id)}" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span>${esc(t.title || t.task_id)} <span class="mono faint">${esc(t.task_id)}</span></span>
+        <span class="build-state faint">읽는 중…</span>
+        <button type="button" class="btn small" data-build="${esc(t.task_id)}">과제 생성</button></li>`,
+      )
+      .join("")}</ul>
+    <p class="msg" id="build-msg" role="status"></p>`;
+  el.appendChild(box);
+  tasks.forEach((t) => refreshBuildState(box, t.task_id));
+  box.addEventListener("click", async (ev) => {
+    const btn = ev.target.closest("button[data-build]");
+    if (!btn) return;
+    const msg = box.querySelector("#build-msg");
+    const by = box.querySelector("#build-by").value.trim();
+    if (!by) return say(msg, "요청자 이름을 적으세요.", "err");
+    keep.set("reviewer", by);
+    const cid = btn.dataset.build;
+    try {
+      const r = await busy(btn, "요청 중…", () =>
+        api("POST", `/common-tasks/${encodeURIComponent(cid)}/builds`, { json: { requested_by: by } }),
+      );
+      say(msg, r.created ? `요청했습니다 (${r.build.build_id}) — builder 가 가져가면 진행됩니다.` : `이미 진행 중인 빌드가 있습니다 (${r.build.build_id}).`, "ok");
+    } catch (e) {
+      say(msg, e.message, "err");
+    }
+    refreshBuildState(box, cid);
+  });
+}
+async function refreshBuildState(box, cid) {
+  const li = [...box.querySelectorAll("li[data-cid]")].find((x) => x.dataset.cid === cid);
+  if (!li) return;
+  const slot = li.querySelector(".build-state");
+  try {
+    const rows = await api("GET", `/builds?common_id=${encodeURIComponent(cid)}`);
+    const last = rows[rows.length - 1];
+    slot.innerHTML = last
+      ? `<a href="builds.html#${encodeURIComponent(last.build_id)}" class="mono">${esc(last.build_id)}</a>
+         <span class="pill b-${esc(last.status)}">${esc(BUILD_KO[last.status] || last.status)}${last.stage ? ` · ${esc(last.stage)}` : ""}</span>
+         ${last.error ? `<span class="bad">${esc(last.error)}</span>` : ""}${stageBar(last)}`
+      : "아직 만든 빌드 없음";
+    // 생성 중이면 5초 뒤 다시 — 화면에서 이 칸이 사라졌으면(다른 실행을 열었으면) 멈춘다
+    if (last && BUILD_RUNNING.includes(last.status)) {
+      setTimeout(() => {
+        if (!box.isConnected) return;
+        if (!document.hidden) refreshBuildState(box, cid);
+        else document.addEventListener("visibilitychange", () => refreshBuildState(box, cid), { once: true });
+      }, 5000);
+    }
+  } catch (e) {
+    slot.textContent = e.message;
+  }
+}
+
 /* 승인 */
 function renderDecide(view, s) {
   const el = $("#decide");
@@ -826,6 +1061,7 @@ function renderDecide(view, s) {
         a.remove();
       }, 0);
     });
+    renderBuildRequests(el, s);
     return;
   }
   if (view.status === "rejected") {
@@ -846,6 +1082,7 @@ function renderDecide(view, s) {
   const lowerable = ((cmpSum && cmpSum.posting_checks) || []).filter((r) => r.status === "overlap");
   const restorable = ((cmpSum && cmpSum.posting_checks) || []).filter((r) => r.downgraded);
   const promotable = ((cmpSum && cmpSum.posting_checks) || []).filter((r) => r.select_only && r.status !== "overlap");
+  const curKind = (s.common_tasks[0] && s.common_tasks[0].task_kind) || "incident";
   el.innerHTML = `
     ${view.approval_error ? `<div class="banner risk" style="margin-bottom:12px"><strong>직전 결정이 거부되었습니다</strong><span>${esc(view.approval_error)}</span></div>` : ""}
     <form class="decide" id="decide-form" autocomplete="off">
@@ -860,6 +1097,12 @@ function renderDecide(view, s) {
           <option value="verification">경험 검증만 (공통 과제 유지)</option>
           <option value="common">공통 과제·슬롯 (공고 단위 새 판)</option>
           <option value="all">전부</option>
+        </select>
+      </label>
+      <label class="field" for="task-kind" id="kind-wrap" hidden>공통 과제 유형
+        <select id="task-kind">
+          <option value="">유지 (지금: ${esc(KIND_KO[curKind] || curKind)})</option>
+          ${["incident", "feature"].filter((k) => k !== curKind).map((k) => `<option value="${k}">${KIND_KO[k]}으로 바꾸기 (공고 단위 새 판)</option>`).join("")}
         </select>
       </label>
       <label class="field full" for="comment" id="comment-wrap">메모
@@ -914,6 +1157,7 @@ function renderDecide(view, s) {
   const sync = () => {
     const v = form.querySelector('input[name="decision"]:checked').value;
     $("#target-wrap").hidden = v !== "revise";
+    $("#kind-wrap").hidden = v !== "revise";
     if ($("#reassign")) $("#reassign").hidden = v !== "revise";
     if ($("#lower")) $("#lower").hidden = v !== "revise";
     if ($("#restore")) $("#restore").hidden = v !== "revise";
@@ -940,6 +1184,10 @@ function renderDecide(view, s) {
     const body = { status, reviewer, comment: comment || null, at: new Date().toISOString() };
     if (status === "revise") {
       body.revise_target = $("#revise-target").value;
+      const kind = $("#task-kind").value;
+      if (kind && body.revise_target === "verification")
+        return say(msg, "과제 유형을 바꾸면 공통 과제를 다시 만들어야 합니다 — '공통 과제·슬롯' 또는 '전부'를 고르세요.", "err");
+      if (kind) body.task_kind = kind;
       const reassign = {};
       form.querySelectorAll("select[data-claim]").forEach((sel) => {
         if (sel.value) reassign[sel.dataset.claim] = sel.value === "__none__" ? null : sel.value;

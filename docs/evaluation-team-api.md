@@ -2,17 +2,17 @@
 
 P1이 승인한 **명세 판본**을 평가 서비스가 서버 간 API로 조회한다. 모든 경로에는 `Authorization: Bearer <EVALUATION_SERVICE_TOKEN>`이 필요하다. 토큰이 없거나 틀리면 401, 승인되지 않은 판본이면 404다. URL의 `interview_id`와 `revision`을 함께 보관하면 같은 명세를 다시 받을 수 있다.
 
-예시 파일: [고정 백엔드 사례의 분리 응답](examples/evaluation-handoff-preview.json). [전체 명세 초안](examples/smilegate_backend_evaluation_response_preview.json)에서 실제 LLM이 만든 공통 과제와 확장 슬롯을 사용하고, 결과 루브릭은 `result_rubric@1`로 실제 생성했다. **예시는 승인 전 초안**이다. 짚은 질문 답이 `null`이므로 지금 이 ID·판본으로 API를 호출해도 응답하지 않는다. 예시의 루브릭도 담당자가 사실과 배점을 확인해야 한다.
+예시 파일: [고정 백엔드 사례의 분리 응답](examples/evaluation-handoff-preview.json), [전체 명세 초안](examples/smilegate_backend_evaluation_response_preview.json). **예시는 승인 전 초안**이며 짚은 질문 답이 `null`이므로 지금 이 ID·판본으로 API를 호출해도 응답하지 않는다.
 
 ## 조회 순서와 공개 범위
 
 | 호출 | 용도 | 공개 범위 |
 |---|---|---|
 | `GET /evaluation/specs` | 승인된 판본 목록 선택 | 평가 서비스 서버 전용 |
-| `GET /evaluation/specs/{interview_id}/revisions/{revision}` | 공고·일반/짚은 질문·확인된 답·숨은 조건·함정·자료 역할·결과 루브릭을 포함한 전체 명세 | 평가 서비스 서버·채점기 전용 |
+| `GET /evaluation/specs/{interview_id}/revisions/{revision}` | 공고·일반/짚은 질문·확인된 답·숨은 조건·함정·자료 역할을 포함한 전체 명세 | 평가 서비스 서버·채점기 전용 |
 | `GET /evaluation/specs/{interview_id}/revisions/{revision}/candidate` | 지원자 문제 화면에 사용할 공개 필드 | 평가 서비스가 지원자에게 표시 가능 |
 | `GET /evaluation/specs/{interview_id}/revisions/{revision}/materials/{artifact_id}` | 지원자가 요청한 자료 본문 | 평가 서비스가 요청 수를 검사한 뒤 해당 자료만 표시 |
-| `GET /evaluation/specs/{interview_id}/revisions/{revision}/report` | 채용담당자 리포트의 문제·공고·결과 루브릭 | 채용담당자·채점기 전용 |
+| `GET /evaluation/specs/{interview_id}/revisions/{revision}/report` | 채용담당자 리포트의 문제·공고 | 채용담당자·채점기 전용 |
 
 API 인증은 **평가 서비스의 호출 권한**을 확인한다. 지원자별 자료 요청 횟수(`max_requests`), 자료 공개 시점, 지원자 인증과 접근 기록은 평가 서비스가 관리한다. 이 API들을 브라우저에서 서비스 토큰으로 직접 호출하지 않는다.
 
@@ -23,13 +23,13 @@ API 인증은 **평가 서비스의 호출 권한**을 확인한다. 지원자�
 | 필드 | 의미 | 예시 값 |
 |---|---|---|
 | `interview_id`, `revision`, `task_id` | 승인 판본과 과제 식별자 | `int-8b33…`, `5`, `…-common-3` |
-| `task_mode` | 현재 과제 유형 | `diagnostic` |
+| `task_mode` | 현재 과제 유형 | `diagnostic` 또는 `coding` |
 | `title`, `scenario` | 지원자에게 보여줄 제목·상황 | `길드전 점수 집계 서비스 커넥션 획득 타임아웃 진단` |
 | `deliverables` | 제출할 결과물 목록 | `원인 분석 보고서: 증상 → 자료 근거 → 원인 구조…` |
 | `time_limit_min`, `constraints` | 제한 시간과 공개 제약 | `60`, `["no_pii"]` |
 | `max_requests` | 평가 서비스가 관리할 자료 요청 상한 | `3` |
 | `materials[].artifact_id`, `materials[].title` | 처음 표시할 자료 목록. 본문과 정답 역할은 없음 | `a1`, `배포 환경 설정 파일` |
-| `code_package_ref` | 별도 담당자가 코드 패키지를 연결할 때 쓸 선택 참조 | `null` — 첫 진단 과제에는 실행 코드 없음 |
+| `code_package_ref` | 별도 담당자가 코드 패키지를 연결할 때 쓸 선택 참조 | 진단형은 `null`, 코딩형은 `{common_id, template_id}` |
 
 이 응답에는 자료 `content`, 자료 `role`, `hidden_requirements`, `traps`, 질문 답, 평가 루브릭이 없다. 확장 슬롯 후보를 지원자에게 자동으로 표시하지 않는다. 평가 서비스가 배정한 슬롯 ID로 별도 조회한다.
 
@@ -51,21 +51,8 @@ API 인증은 **평가 서비스의 호출 권한**을 확인한다. 지원자�
 | `job_posting.company`, `.title`, `.text` | 확정 공고의 회사·직무·문안 | `스마일게이트`, `게임 플랫폼 백엔드 개발자` |
 | `problem.task_id`, `.title`, `.scenario`, `.deliverables` | 공통 과제 정보 | `…-common-3`, `길드전 점수 집계…` |
 | `problem.extension_slots[]` | 추가 과제 후보의 ID·제목 | `s1`, `s2`, `s3` |
-| `result_rubrics[]` | 공통 과제와 각 확장 슬롯의 결과 기준 | 공통 과제 1개 + 슬롯 3개 |
 
-`result_rubrics[]`는 과제마다 하나씩 있으며, 각 과제의 `criteria[].max_points` 합계는 100이다.
-
-| 결과 기준 필드 | 의미 | 고정 사례 공통 과제 `r1` 예시 |
-|---|---|---|
-| `task_id` | 기준이 적용되는 과제 | `…-common-3` |
-| `criteria[].criterion_id` | 과제 내부 항목 ID | `r1` |
-| `criteria[].expected_result` | 기대하는 결과·원인·설계 | 같은 트랜잭션의 중첩 커넥션 요청에 따른 대기 순환 진단 |
-| `criteria[].evidence` | 판단할 자료 ID와 확인할 사실 | `a4`의 풀 스냅샷, `a10`의 트랜잭션 코드 |
-| `criteria[].partial_credit` | 일부 점수를 줄 조건 | 원인을 언급하지만 자료와 인과관계가 부족한 경우 |
-| `criteria[].full_credit` | 만점을 줄 조건 | 증거와 원인 구조를 연결해 설명한 경우 |
-| `criteria[].max_points` | 해당 항목의 최대 점수 | `40` |
-
-이 기준은 **결과물**을 평가하기 위한 것이다. 자료 요청 순서, AI 대화와 제안 선택 과정에 대한 루브릭, 실제 점수·AI 평가 근거·사람의 수정 점수와 수정 근거는 평가 서비스가 저장한다. P1은 해당 채점 결과를 생성하거나 보관하지 않는다.
+채용 인터뷰는 배점 루브릭을 생성하거나 편집하지 않는다. 평가 서비스는 기준 답안·함정·자료·응시 기록을 바탕으로 평가 기준과 점수를 별도로 관리한다.
 
 ## 비공개 전체 명세에서 평가 서비스가 사용할 데이터
 
@@ -76,7 +63,6 @@ API 인증은 **평가 서비스의 호출 권한**을 확인한다. 지원자�
 | `common_task.artifacts[].role` | 자료의 핵심·보조·주의 역할 구분 | `support` 등 |
 | `common_task.traps[]`, `hidden_requirements[]` | 함정 판단과 비공개 채점 근거 | 근거 없는 풀 크기 증설, 풀 대기 순환 |
 | `evaluation_intent`, `evaluation_criteria` | 역량 평가 의도와 기존 1·3·5 행동 참고 기준. 과정 점수 계약은 아님 | 자료 요청과 AI 답 검증에 관한 기준 |
-| `result_rubrics[]` | 결과 채점 기준 | `r1` 40점 등 |
 
 기본 코드·폴더 경로·테스트 코드·컨테이너 이미지는 별도 담당자가 제공한다. 첫 고정 진단 사례에는 코드 패키지가 없으며 P1은 테스트 코드 API를 제공하지 않는다. 이후 코딩 과제 패키지는 `task_id`와 승인 `revision`으로 대응시킨다.
 
@@ -84,5 +70,13 @@ API 인증은 **평가 서비스의 호출 권한**을 확인한다. 지원자�
 
 - `401`: 서비스 토큰 누락 또는 오류.
 - `404`: 승인되지 않은 판본 또는 없는 자료 ID.
-- `409`: 과거에 승인되어 `result_rubrics`가 없는 판본의 리포트 조회. 전체 명세 조회는 계속 가능하다.
-- 기존 전체 명세 API는 유지한다. 새로운 승인 판본에만 `result_rubrics`가 필수이며, 채용담당자가 루브릭을 확인해야 승인할 수 있다.
+- 새 판본은 `result_rubrics`를 저장하거나 리포트에 포함하지 않는다. 루브릭 없이 리포트를 조회할 수 있다.
+- 이미 승인된 판본의 원본은 보존한다. 과거 판본에 저장된 `result_rubrics`는 서버 간 전체 명세·리포트 조회에서 그대로 제공한다. 인터뷰 편집 화면에서는 표시하지 않는다.
+
+## 인터뷰 기준 답안
+
+한 사건의 `known_incident_cases` 항목은 `case_id`(UUID), `interview_text`, `answer_text`, `is_trap` 순서다. `answer_text`는 성공 조건과 검증 방법을 정리한 채점자용 기준 답안이다. 실패 시도에는 실패 판단·근거·올바른 판단 기준을 둔다. 담당자가 사례·답안을 확인하고 과제를 최종 승인한 판본에서만 제공한다. 전체 명세의 `incident`에 포함되며 `/candidate`, `/materials/{artifact_id}`에는 답안 필드를 추가하지 않는다. 자료 본문은 인터뷰를 근거로 만든 가상 데이터다.
+
+전체 명세의 `answer_validation`은 검증한 주장·원문 근거·해법과 함정 판별·검사 결과·추가 질문·지문·provenance를 보관하는 채점자용 내부 기록이다. 기존 승인 판본은 이 값이 없거나 null일 수 있다. 새 인터뷰 사례는 이 기록의 통과와 사람의 사례 확인을 거쳐야 생성·승인할 수 있다. `/candidate`와 자료 응답에는 이 필드를 포함하지 않는다.
+
+코딩형의 실행 파일·README·진행자 명세·테스트 정보는 승인된 공통 과제의 빌드 ID로 기존 `/builds`·`/pull` API를 사용한다. `code_package_ref`만으로 빌드가 완료됐다는 의미는 아니며 빌드 검토·승인·묶음 확정 상태를 확인해야 한다.

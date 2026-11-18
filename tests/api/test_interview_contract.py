@@ -4,17 +4,60 @@ from __future__ import annotations
 
 import pytest
 
+from task_spec.api.routers import interviews
 from task_spec.interviews import (
-    ResultCriterion,
-    ResultRubric,
     jd_warnings,
     parse_known_problem,
     parse_project,
     questions_for,
-    validate_result_rubrics,
 )
 from task_spec.schemas import Artifact, TargetCompetency, TaskItem, TechEnv
 from task_spec.schemas.domain import Observable
+
+
+def test_interview_view_hides_legacy_rubrics_without_changing_saved_data():
+    row = {
+        "id": "int-legacy",
+        "revision": 1,
+        "state": {
+            "stage": "task_review",
+            "result_rubrics_confirmed": False,
+            "spec": {"title": "기존 과제", "result_rubrics": [{"legacy": True}]},
+        },
+    }
+    view = interviews._view(row)
+    assert "result_rubrics_confirmed" not in view
+    assert view["spec"] == {"title": "기존 과제"}
+    assert row["state"]["spec"]["result_rubrics"] == [{"legacy": True}]
+
+
+@pytest.mark.parametrize("legacy_rubrics", [None, [{"task_id": "legacy-task"}]])
+async def test_report_supports_new_specs_and_preserves_legacy_rubrics(monkeypatch, legacy_rubrics):
+    payload = {
+        "posting_id": "posting-fake",
+        "job_posting": {"title": "가상 직무"},
+        "common_task": {
+            "task_id": "common-1",
+            "title": "가상 과제",
+            "scenario": "가상 상황",
+            "deliverables": ["진단 보고서"],
+        },
+        "extension_slots": [],
+    }
+    if legacy_rubrics is not None:
+        payload["result_rubrics"] = legacy_rubrics
+
+    async def approved(*_):
+        return payload
+
+    monkeypatch.setattr(interviews, "_service", lambda *_: None)
+    monkeypatch.setattr(interviews, "_approved", approved)
+    report = await interviews.report_spec("int-fake", 1, None)
+    assert report["problem"]["task_id"] == "common-1"
+    if legacy_rubrics is None:
+        assert "result_rubrics" not in report
+    else:
+        assert report["result_rubrics"] == legacy_rubrics
 
 
 def test_project_accepts_partial_tags_and_free_text_for_followup() -> None:
@@ -76,65 +119,6 @@ def test_questions_reference_artifacts_and_keep_answer_private() -> None:
     assert targeted[0].hidden_condition == "대기 순환" and targeted[0].answer is None
 
 
-def test_result_rubric_covers_each_task_with_100_points() -> None:
-    tasks = [
-        TaskItem(
-            task_id=task_id,
-            track=track,
-            target_competencies=[TargetCompetency(competency_id="comp:1", label="진단")],
-            tech_env=TechEnv(basis="공고"),
-            difficulty_target="medium",
-            time_limit_min=60,
-            deliverables=["원인 보고서", "개선안"],
-            invariant="보유한 자원을 놓지 않아 대기 순환이 생긴다",
-            artifacts=[
-                Artifact(artifact_id="a1", title="가상 로그", content="가상 내용", role="key")
-            ],
-        )
-        for task_id, track in (("common-1", "common"), ("s1", "extension_slot"))
-    ]
-    rubrics = [
-        ResultRubric(
-            task_id=task.task_id,
-            criteria=[
-                ResultCriterion(
-                    criterion_id="r1",
-                    expected_result="대기 순환을 자료로 입증",
-                    evidence=["자료 a1의 대기 기록"],
-                    partial_credit="원인만 언급",
-                    full_credit="자료와 원인 구조를 연결",
-                    max_points=100,
-                )
-            ],
-        )
-        for task in tasks
-    ]
-    validate_result_rubrics(tasks, rubrics)
-    assert [r.task_id for r in rubrics] == ["common-1", "s1"]
-    assert all(sum(c.max_points for c in r.criteria) == 100 for r in rubrics)
-    assert "자료 a1" in rubrics[0].criteria[0].evidence[0]
-    with pytest.raises(ValueError, match="모든 확장 슬롯"):
-        validate_result_rubrics(tasks, rubrics[:1])
-    wrong_evidence = rubrics[0].model_copy(
-        update={
-            "criteria": [
-                rubrics[0].criteria[0].model_copy(update={"evidence": ["자료 a9의 대기 기록"]})
-            ]
-        }
-    )
-    with pytest.raises(ValueError, match="없는 자료 ID"):
-        validate_result_rubrics(tasks, [wrong_evidence, rubrics[1]])
-    with pytest.raises(ValueError, match="100점"):
-        ResultRubric(
-            task_id="common-1",
-            criteria=[
-                ResultCriterion(
-                    criterion_id="r1",
-                    expected_result="원인",
-                    evidence=["보고서"],
-                    partial_credit="일부",
-                    full_credit="전체",
-                    max_points=99,
-                )
-            ],
-        )
+def test_jd_section_labels_accept_normal_korean_spacing():
+    text = "담당 업무\n- API 운영\n자격 요건\n- Python 개발\n우대 사항\n- 미정"
+    assert not jd_warnings(text, ["API 운영", "Python 개발", "우대 사항은 미정"])

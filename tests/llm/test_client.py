@@ -13,7 +13,7 @@ from task_spec.llm import (
     TransientLLMError,
     Usage,
 )
-from task_spec.llm.client import EmptyResponse, OutputTruncated
+from task_spec.llm.client import MAX_RESAMPLES, EmptyResponse, OutputTruncated
 from task_spec.nodes.pseudonymize import mint_pseudonymized
 from task_spec.prompting import PromptRegistry, assemble
 from task_spec.schemas import ClaimExtractionInput, ClaimExtractionOutput
@@ -61,6 +61,22 @@ async def test_code_fence_is_tolerated() -> None:
     assert len(r.parsed.claims) == 1
 
 
+async def test_stream_resets_on_schema_retry_and_preserves_validation() -> None:
+    fake = FakeBackend().push(Completion('{"invalid":true}'), Completion(GOOD, Usage(10, 5)))
+    received = []
+
+    async def consume(chunk):
+        received.append(chunk)
+
+    result = await _client(fake).call(_prompt(), ClaimExtractionOutput, on_delta=consume)
+    assert received.count(None) == 2
+    last_reset = len(received) - 1 - received[::-1].index(None)
+    assert "".join(received[last_reset + 1 :]) == GOOD
+    assert result.parsed.claims[0].action == "데이터 파이프라인 설계"
+    assert result.provenance.retries == 1
+    assert result.provenance.tokens.out == 5
+
+
 async def test_empty_response_retries_with_low_effort() -> None:
     prompt = _prompt()
     prompt = prompt.model_copy(update={"params": {"temperature": 0}})  # 기본 추론 설정 상황
@@ -71,10 +87,11 @@ async def test_empty_response_retries_with_low_effort() -> None:
     assert r.provenance.params["reasoning_effort"] == "low"
 
 
-async def test_empty_response_twice_raises() -> None:
-    fake = FakeBackend().push(Completion(""), Completion(""))
+async def test_empty_response_resamples_up_to_the_limit_then_raises() -> None:
+    fake = FakeBackend().push(*[Completion("")] * (MAX_RESAMPLES + 1))
     with pytest.raises(EmptyResponse):
         await _client(fake).call(_prompt(), ClaimExtractionOutput)
+    assert len(fake.calls) == MAX_RESAMPLES + 1
 
 
 async def test_transient_errors_backoff_then_succeed() -> None:
@@ -96,6 +113,20 @@ async def test_schema_violation_reasks_once() -> None:
     r = await _client(fake).call(_prompt(), ClaimExtractionOutput)
     assert r.provenance.retries == 1
     assert len(fake.calls) == 2
+
+
+async def test_schema_violation_log_names_where_without_content(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # 어디가 깨졌는지 로그로 보이게 — 칸 위치·오류 종류만, 값·메시지는 남기지 않는다 (2026-11-09)
+    fake = FakeBackend().push(
+        Completion('{"claims": [{"quote": "가상 원문 조각"}]}'), Completion(GOOD)
+    )
+    with caplog.at_level("WARNING"):
+        await _client(fake).call(_prompt(), ClaimExtractionOutput)
+    line = next(r.getMessage() for r in caplog.records if "schema_violation" in r.getMessage())
+    assert "where=claims.0." in line and ":missing" in line
+    assert "가상 원문" not in line
 
 
 async def test_schema_violation_twice_raises_without_leaking_content() -> None:
@@ -187,7 +218,7 @@ async def test_default_path_raises_same_exception_types_as_before() -> None:
     with pytest.raises(SchemaViolation) as ei:
         await _client(fake).call(_prompt(), ClaimExtractionOutput)
     assert type(ei.value) is SchemaViolation
-    fake = FakeBackend().push(TRUNC_EMPTY, TRUNC_EMPTY)  # 같은 설정 재시도 뒤에도 빔
+    fake = FakeBackend().push(*[TRUNC_EMPTY] * (MAX_RESAMPLES + 1))  # 같은 설정 재시도 뒤에도 빔
     with pytest.raises(EmptyResponse) as ee:
         await _client(fake).call(_prompt(), ClaimExtractionOutput)
     assert type(ee.value) is EmptyResponse  # OutputTruncated 가 아니다
@@ -250,19 +281,69 @@ async def test_default_path_empty_truncated_resamples_and_succeeds() -> None:
     assert (r.provenance.tokens.in_, r.provenance.tokens.out) == (1000, 4096 + 900)
 
 
-async def test_default_path_empty_truncated_twice_raises_with_both_costs() -> None:
-    fake = FakeBackend().push(TRUNC_EMPTY, TRUNC_EMPTY)
+async def test_default_path_empty_truncated_resamples_up_to_the_limit_then_raises() -> None:
+    # 추론 폭주는 가끔이라 같은 설정으로 MAX_RESAMPLES 회까지 다시 부른다 (2026-11-09: 1회로는 rep2·rep3 이 4번 연속 빈 응답에 멈춤)
+    fake = FakeBackend().push(*[TRUNC_EMPTY] * (MAX_RESAMPLES + 1))
     with pytest.raises(EmptyResponse) as ei:
         await _client(fake).call(_prompt(), ClaimExtractionOutput)
     assert type(ei.value) is EmptyResponse
-    assert len(fake.calls) == 2
+    assert len(fake.calls) == MAX_RESAMPLES + 1
     prov = ei.value.provenance
-    assert prov is not None and prov.retries == 1 and prov.tokens.out == 2 * 4096
+    assert prov is not None and prov.retries == MAX_RESAMPLES
+    assert prov.tokens.out == (MAX_RESAMPLES + 1) * 4096  # 버려진 호출 비용도 모두 남긴다
 
 
-async def test_empty_without_truncation_keeps_old_behavior() -> None:
-    # 잘리지 않은 빈 응답(이미 low) → 다시 부르지 않고 바로 EmptyResponse (예전 그대로)
+async def test_last_resample_turns_reasoning_off_only_when_asked() -> None:
+    # 빌드 생성기만: 추론 폭주가 이어지면 마지막 한 번은 추론을 끈다 — 빈 응답으로 루프가 멈추지 않게 (2026-11-09)
+    prompt = _prompt()  # opencode:qwen3.8-flash
+    fake = FakeBackend().push(*[TRUNC_EMPTY] * MAX_RESAMPLES, Completion(GOOD, Usage(500, 300, 0)))
+    r = await _client(fake).call(prompt, ClaimExtractionOutput, reasoning_off_last=True)
+    assert len(r.parsed.claims) == 1
+    efforts = [c[1].get("reasoning_effort") for c in fake.calls]
+    assert efforts == ["low"] * MAX_RESAMPLES + ["none"]
+    assert r.provenance.params["reasoning_effort"] == "none"  # 어느 설정으로 살았는지 남는다
+    # 추론을 끈 답도 비면 다시 low 로 돌아가지 않고 끝낸다
+    fake = FakeBackend().push(*[TRUNC_EMPTY] * (MAX_RESAMPLES + 1))
+    with pytest.raises(EmptyResponse):
+        await _client(fake).call(prompt, ClaimExtractionOutput, reasoning_off_last=True)
+    assert len(fake.calls) == MAX_RESAMPLES + 1
+    # 켜지 않은 호출(판정·선택·겹침 확인 등 기본값)은 끝까지 같은 설정 — 추론 없는 판단을 섞지 않는다
+    fake = FakeBackend().push(*[TRUNC_EMPTY] * (MAX_RESAMPLES + 1))
+    with pytest.raises(EmptyResponse):
+        await _client(fake).call(prompt, ClaimExtractionOutput)
+    assert [c[1].get("reasoning_effort") for c in fake.calls] == ["low"] * (MAX_RESAMPLES + 1)
+
+
+async def test_default_path_last_resample_can_succeed() -> None:
+    fake = FakeBackend().push(
+        *[TRUNC_EMPTY] * MAX_RESAMPLES, Completion(GOOD, Usage(500, 900, 600))
+    )
+    r = await _client(fake).call(_prompt(), ClaimExtractionOutput)
+    assert len(r.parsed.claims) == 1 and r.provenance.retries == MAX_RESAMPLES
+
+
+async def test_empty_without_truncation_is_resampled_too() -> None:
+    # 2026-11-15: 잘리지 않은 빈 응답(finish=stop)은 재시도 없이 바로 실패해 알파 둘이 생성기와 무관하게 떨어졌다 — 같은 설정으로 다시
     fake = FakeBackend().push(Completion("", Usage(500, 10, 0), "stop"), Completion(GOOD))
+    r = await _client(fake).call(_prompt(), ClaimExtractionOutput)
+    assert len(r.parsed.claims) == 1 and len(fake.calls) == 2 and r.provenance.retries == 1
+    assert fake.calls[0][1] == fake.calls[1][1]  # 같은 설정
+    # 내용 필터는 같은 입력에 같은 결정 — 다시 부르지 않는다
+    fake = FakeBackend().push(Completion("", Usage(500, 0, 0), "content_filter"), Completion(GOOD))
     with pytest.raises(EmptyResponse):
         await _client(fake).call(_prompt(), ClaimExtractionOutput)
     assert len(fake.calls) == 1
+
+
+async def test_empty_response_says_how_the_last_call_ended() -> None:
+    # 2026-11-15 운영 계약 실패: 빈 응답이 잘림인지 그냥 빈 답인지 builder 로그를 봐야 알 수 있었다
+    # (잘리지 않은 빈 응답도 같은 설정으로 다시 부른다 — 다 비면 마지막 끝 이유와 재시도 사유가 예외에 남는다)
+    fake = FakeBackend().push(*[Completion("", Usage(500, 10, 0), "stop")] * (MAX_RESAMPLES + 1))
+    with pytest.raises(EmptyResponse) as ei:
+        await _client(fake).call(_prompt(), ClaimExtractionOutput)
+    assert ei.value.finish_reason == "stop" and "finish_reason=stop" in str(ei.value)
+    assert "empty_resample->resample" in str(ei.value)
+    fake = FakeBackend().push(*[TRUNC_EMPTY] * (MAX_RESAMPLES + 1))
+    with pytest.raises(EmptyResponse) as ei:
+        await _client(fake).call(_prompt(), ClaimExtractionOutput)
+    assert ei.value.finish_reason == "length" and "empty_truncated->resample" in str(ei.value)

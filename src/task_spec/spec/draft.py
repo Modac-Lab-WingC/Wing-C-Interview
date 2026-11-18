@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any
 
+from pydantic import ValidationError
+
 from task_spec.llm import LLMClient
 from task_spec.llm.client import EmptyResponse, SchemaViolation, TransientLLMError
 from task_spec.nodes.pseudonymize.dictionaries import load_dictionaries
@@ -36,8 +38,8 @@ from task_spec.schemas import (
     TaskItem,
     TechEnv,
 )
-from task_spec.schemas.domain import Anchor, BehavioralAnchors
-from task_spec.schemas.incident import PublicIncident
+from task_spec.schemas.domain import ARTIFACT_TRIMMED, Anchor, BehavioralAnchors
+from task_spec.schemas.incident import FeatureSeed, PublicIncident
 from task_spec.spec.common import FLAG_NO_INCIDENT, FLAG_PUBLIC_INCIDENT
 from task_spec.spec.incidents import incident_block
 
@@ -50,7 +52,16 @@ DIFFICULTY_KO = {
     "low": "low — 공고가 '이해' 수준 이하. 개념을 설명하고 간단히 적용하는 수준",
 }
 FLAG_DRAFT_FAILED = "과제 서술 생성 실패 — 결정적 골격만 (제목·상황·행동 기준 없음)"
-FLAG_DRAFT_INVALID = "과제 서술 자동 검증 실패 (재요청 후에도) — 고쳐 쓴 항목 확인 필요: "
+FLAG_DRAFT_INVALID = "과제 서술 자동 검증 실패 (재요청·고쳐 쓰기 후에도) — 남은 문제 확인 필요: "
+# 재요청 뒤에도 걸렸지만 코드의 고쳐 쓰기(잘못된 참조 걷어내기·되풀이한 추가 요구 빼기 등) 뒤 다시 검사해 풀린 문제 — 실패가 아니라
+# 코드가 고친 것으로 승인자에게 보인다. 2026-11-15 손 시범 후보 seats-ae1029: 고쳐 쓰기가 c3(응답 형식)를 지워 최종 명세는 검사를 통과했는데
+# 지우기 전 문제로 '자동 검증 실패' 가 붙어 평가가 명세 실패로 멈췄다
+FLAG_DRAFT_REPAIRED = (
+    "과제 서술 자동 검증 문제를 코드가 고침 (재요청 후에도 남아 고쳐 쓰기로) — 고친 항목 확인: "
+)
+FLAG_ARTIFACT_TRIMMED = (
+    "자료가 3000자를 넘어 코드가 줄 단위로 줄임 — 남은 내용으로 단서가 보이는지 사람 확인: "
+)
 FLAG_NOTE_DROPPED = (
     "승인자 수정 요청에 이름·학교·회사·연락처 같은 개인정보 후보가 있어 LLM 에 보내지 않음 — "
     "개인정보 없이 다시 적어 주세요"
@@ -72,32 +83,59 @@ class DraftContext:
     ontology_version: str
     language_labels: list[str] = field(default_factory=list)  # 온톨로지의 언어 전체 (본문 검사용)
     incident: PublicIncident | None = None  # 공고 직군의 공개 사례 (draft_task v2 부터 입력)
+    sub: str | None = (
+        None  # 공고 직군 id (sw.backend …) — 기능형의 다른 계열 역량 판단 (cross_family_targets)
+    )
 
     @property
     def criterion_ids(self) -> set[str]:
         return {c.criterion_id for c in self.criteria}
 
 
+# 다른 직군 전용 역량 계열 (역량 id 접두어 → 그 계열의 직군 id 접두어). sw·si·data 는 여러 직군 공통이라 넣지 않는다.
+CROSS_FAMILIES = {"fe": "sw.frontend", "infra": "infra.", "ai": "data.ml"}
+FLAG_UNMEASURED = "이 과제로 재지 않는 공고 역량 (다른 직군 계열 — 면접·다른 과제 몫): "
+
+
+def cross_family_targets(ctx: DraftContext) -> list[TargetCompetency]:
+    """공고 직군과 다른 직군 전용 계열의 대상 역량 — 기능형 과제(직군 템플릿 하나)로는 재지 않는다.
+    2026-11-10 갱신 손실 명세: 백엔드 공고의 주 역량에 'React·Vue 기반 프론트엔드 개발' 이 있어 행동 기준이 그 수행준거를
+    인용하지 못한다며 재요청에도 실패했다 (공고 해시 배정은 역량 구성을 보지 않는다). 사용자 결정: 기능형에만."""
+    if not ctx.sub:
+        return []
+    out = []
+    for t in ctx.targets:
+        family = t.competency_id.removeprefix("comp:").split(".", 1)[0]
+        home = CROSS_FAMILIES.get(family)
+        if home is not None and not ctx.sub.startswith(home):
+            out.append(t)
+    return out
+
+
 @dataclass
 class DraftResult:
-    output: DraftTaskOutput | None = None
+    output: Any = None  # DraftTaskOutput (이슈형·슬롯) 또는 DraftFeatureOutput (기능형)
     anchors_ok: bool = True  # False = 재요청 후에도 근거 id 가 비어 행동 기준을 비운다
     provenance_id: str | None = None  # 채택한 답의 provenance
     incident_id: str | None = None  # 프롬프트에 실제로 넣은 공개 사례
     first_problems: list[str] = field(default_factory=list)  # 첫 답의 검증 실패 사유 (평가용)
+    patched: list[str] = field(
+        default_factory=list
+    )  # 부분 수리(spec/patch.py)로 풀린 문제 (평가·승인 화면용)
     fail_reasons: list[str] = field(
         default_factory=list
     )  # LLM 실패 사유 (필드 위치·오류 종류만, 원문 없음)
     provenance: list[Provenance] = field(default_factory=list)
     errors: list[NodeError] = field(default_factory=list)
     flags: list[str] = field(default_factory=list)
+    seed: FeatureSeed | None = None  # 기능형 v2 가 쓴 재료 (검토·시작 코드 표시용)
 
 
 def build_input(
     ctx: DraftContext,
     note: str | None = None,
     model: type[DraftTaskInput] = DraftTaskInput,
-    extra_input: dict[str, str] | None = None,
+    extra_input: dict[str, Any] | None = None,
 ) -> DraftTaskInput:
     """템플릿의 입력 스키마(v1 DraftTaskInput / v2 DraftTaskInputV2 / 슬롯 DraftSlotInput)에 맞춰 만든다."""
     comps = "\n".join(
@@ -232,6 +270,19 @@ _CONTENT_TELLS = (
     "✓",
     "✗",
 )
+# 확인이 필요한 가설 꼴은 결론이 아니다 (2026-11-10: 메모 '네트워크 지연이 원인인지 확인 필요' — 지원자가 기각할 틀린 가설인데 막혔음)
+_HYPOTHESIS_AFTER = re.compile(r"\s*(?:인지|일지|일\s*수|일까|여부|\?)")
+
+
+def _asserted_tells(content: str) -> list[str]:
+    """본문의 판정 문구 — 뒤에 가설 꼴(인지·일 수·여부·?)이 붙은 자리만 있으면 뺀다."""
+    low = content.lower()
+    said = []
+    for w in _CONTENT_TELLS:
+        spots = [m.end() for m in re.finditer(re.escape(w.lower()), low)]
+        if any(not _HYPOTHESIS_AFTER.match(low, end) for end in spots):
+            said.append(w)
+    return said
 
 
 # 핵심·보조 자료 안의 판정·요약 줄 (2026-11-03 웹 예시: 핵심 자료 끝 'Pattern: workers that hold 1st and wait for 2nd fail').
@@ -260,7 +311,16 @@ def incident_copied(text: str, inc: PublicIncident) -> list[str]:
     marks |= {_norm(x) for x in inc.source_literals}
     hits = sorted(m for m in marks if m in flat)
     if len(hits) >= INCIDENT_NUMS:
-        found.append("원 사례 문구·수치 " + ", ".join(hits))
+        # 숫자가 어디서 오는지 짚는다 — 2026-11-09 알파 kakao_2026#007: 풀 크기 10·대기 30000ms 를 원 사례와 같게 골라 로그에
+        # total=10·active=10·기본 오류 문구가 그대로 나왔고, "새로 만들 것"만으로는 재요청에도 같은 값이 남았다
+        nums = sorted({n for h in hits for n in re.findall(r"\d+(?:\.\d+)?", h)}, key=float)
+        hint = (
+            f" — 숫자 {', '.join(nums)} 가 원 사례와 같음: 그 숫자를 정하는 조건(설정·규모·기간 등)부터 다른 값으로 바꾸고, "
+            "그 값을 보여 주는 자료(로그·지표·표)도 같은 새 값으로 (널리 쓰이는 도구의 기본 문구는 안의 숫자가 다르면 괜찮다)"
+            if nums
+            else ""
+        )
+        found.append("원 사례 문구·수치 " + ", ".join(hits) + hint)
     src = "\n".join([inc.symptom, inc.root_cause, inc.key_insight])
     ns = _norm(src)
     quotes = [q for q in _QUOTED.findall(src) if _norm(q) in flat]
@@ -275,27 +335,53 @@ def incident_copied(text: str, inc: PublicIncident) -> list[str]:
 
 def _check_artifacts(out: DraftTaskOutput, arts: list[Any]) -> list[str]:
     """자료 점진 공개(v3): id 고유, 핵심 1개 이상·방해 3개 이상, 요청 한도 ≤ max(핵심+1, 자료/3), 상황에 자료 본문을 미리 싣지 않음."""
+    return check_artifact_list(
+        arts, scenario=out.scenario, limit=getattr(out, "max_requests", None)
+    )
+
+
+def check_artifact_list(
+    arts: list[Any],
+    *,
+    scenario: str,
+    limit: int | None,
+    min_distractor: int = 3,
+    label: str = "",
+) -> list[str]:
+    """자료 목록 하나의 규칙 (공통 과제 v3·슬롯·기능형 1·2단계가 같이 쓴다). label 은 사유 앞에 붙는 단계 이름."""
     problems: list[str] = []
     ids = [a.artifact_id for a in arts]
     if len(set(ids)) != len(ids):
-        problems.append("artifact_id 가 겹침")
+        problems.append(f"{label}artifact_id 가 겹침")
     roles = [a.role for a in arts]
-    if roles.count("key") < 1 or roles.count("distractor") < 3:
-        problems.append("자료는 핵심(key) 1개 이상, 방해(distractor) 3개 이상이어야 함")
-    limit = getattr(out, "max_requests", None)
+    if roles.count("key") < 1 or roles.count("distractor") < min_distractor:
+        # 지금 개수와 고칠 방법까지 — 2026-11-15 알파(N+1 kb005·v10b #049): '방해 2개 이상'만 알려 주니 재요청도 방해 1개로 다시 썼다
+        how = []
+        if roles.count("key") < 1:
+            how.append("원인을 가리키는 자료 하나를 핵심(key)으로")
+        if roles.count("distractor") < min_distractor:
+            how.append(
+                f"방해(distractor)를 {min_distractor - roles.count('distractor')}개 더 — 그럴듯하지만 원인과 무관한 자료"
+                "(다른 환경·다른 기간·관계없는 구성 요소의 기록 등)를 더하거나, 결론에 쓰이지 않는 보조(support) 자료를 방해로 바꾼다"
+                " (핵심 자료는 그대로)"
+            )
+        problems.append(
+            f"{label}자료는 핵심(key) 1개 이상, 방해(distractor) {min_distractor}개 이상이어야 함 — 지금 핵심 "
+            f"{roles.count('key')}개·보조 {roles.count('support')}개·방해 {roles.count('distractor')}개: {'; '.join(how)}"
+        )
     if limit is not None and limit > max(roles.count("key") + 1, len(arts) // 3):
         problems.append(
-            "max_requests 는 핵심 자료 수 + 1 또는 자료 수의 3분의 1 이하여야 함 (골라서 요청하게)"
+            f"{label}max_requests 는 핵심 자료 수 + 1 또는 자료 수의 3분의 1 이하여야 함 (골라서 요청하게)"
         )
     if limit is not None and limit < roles.count("key"):
         problems.append(
-            "max_requests 가 핵심 자료 수보다 작음 (정답에 필요한 자료를 다 볼 수 없음)"
+            f"{label}max_requests 가 핵심 자료 수보다 작음 (정답에 필요한 자료를 다 볼 수 없음)"
         )
     for a in arts:
         if (
             a.role == "key"
             and len(_norm(a.content)) >= 40
-            and _norm(a.content)[:40] in _norm(out.scenario)
+            and _norm(a.content)[:40] in _norm(scenario)
         ):
             problems.append(
                 f"핵심 자료 {a.artifact_id} 본문이 상황에 미리 실림 (요청해야만 보이게)"
@@ -306,7 +392,7 @@ def _check_artifacts(out: DraftTaskOutput, arts: list[Any]) -> list[str]:
                 f"자료 {a.artifact_id} 제목이 결론을 암시함 ({', '.join(tells)}) — 자료 종류만 쓸 것"
             )
         if a.role == "key":
-            said = [w for w in _CONTENT_TELLS if w.lower() in a.content.lower()]
+            said = _asserted_tells(a.content)
             if said:
                 problems.append(
                     f"핵심 자료 {a.artifact_id} 가 결론을 직접 말함 ({', '.join(said)}) — 원시 로그·지표·설정만"
@@ -321,8 +407,16 @@ def _check_artifacts(out: DraftTaskOutput, arts: list[Any]) -> list[str]:
     return problems
 
 
-def check(out: DraftTaskOutput, ctx: DraftContext) -> list[str]:
-    """어긋난 점 목록 (비면 통과). 문장은 그대로 재요청 사유가 된다 — 온톨로지·공고 값만 담는다."""
+def check(
+    out: DraftTaskOutput,
+    ctx: DraftContext,
+    *,
+    min_distractor: int = 3,
+    skip_targets: frozenset[str] = frozenset(),
+) -> list[str]:
+    """어긋난 점 목록 (비면 통과). 문장은 그대로 재요청 사유가 된다 — 온톨로지·공고 값만 담는다.
+
+    min_distractor: 자료 중 방해 자료 최소 수 (이슈형·슬롯 3, 기능형 1단계 2 — 자료가 5~8개라)."""
     problems: list[str] = []
     arts = list(getattr(out, "artifacts", []) or [])
     allowed = ctx.criterion_ids
@@ -335,6 +429,10 @@ def check(out: DraftTaskOutput, ctx: DraftContext) -> list[str]:
             problems.append(f"{name} 가 목록에 없는 수행준거 id 를 인용: {', '.join(bad)}")
         cited |= set(a.criterion_ids) & allowed
     for t in ctx.targets:
+        if (
+            t.competency_id in skip_targets
+        ):  # 기능형의 다른 직군 계열 역량 (cross_family_targets) — 표시만
+            continue
         if t.ncs_criterion_ids and not cited & set(t.ncs_criterion_ids):
             problems.append(
                 f"행동 기준이 역량 {t.competency_id} 의 수행준거를 하나도 인용하지 않음"
@@ -343,7 +441,12 @@ def check(out: DraftTaskOutput, ctx: DraftContext) -> list[str]:
     if len(set(trap_ids)) != len(trap_ids):
         problems.append("trap_id 가 겹침")
     if arts:
-        problems += _check_artifacts(out, arts)
+        problems += check_artifact_list(
+            arts,
+            scenario=out.scenario,
+            limit=getattr(out, "max_requests", None),
+            min_distractor=min_distractor,
+        )
     for o in out.observables:
         if o.kind == "catches_trap" and o.value not in trap_ids:
             problems.append(f"catches_trap 값 {o.value} 가 traps 의 trap_id 가 아님")
@@ -490,10 +593,20 @@ async def draft_task(
     prompts: PromptRegistry,
     reviewer_note: str | None = None,
     task: str = TASK,
-    extra_input: dict[str, str] | None = None,
+    extra_input: dict[str, Any] | None = None,
     extra_check: Callable[[DraftTaskOutput], list[str]] | None = None,
+    checker: Callable[[Any, DraftContext], list[str]] = check,
+    repairer: Callable[[Any, DraftContext], tuple[Any, bool]] = repair,
+    shuffler: Callable[[Any, str], Any] = shuffle_artifacts,
+    patch: bool = False,
 ) -> DraftResult:
-    """생성 → 검증 → 1회 재요청 → 고쳐 쓰기. 공통 과제(draft_task)와 확장 슬롯(draft_slot)이 같이 쓴다."""
+    """생성 → 검증 → 1회 재요청 → 고쳐 쓰기 → 다시 검증. 공통 과제(draft_task)·확장 슬롯(draft_slot)·기능형(draft_feature_task,
+    checker/repairer/shuffler 를 spec/feature.py 것으로)이 같이 쓴다. 표시: 고쳐 쓰기 뒤에도 남은 문제는 FLAG_DRAFT_INVALID,
+    고쳐 쓰기가 푼 문제는 FLAG_DRAFT_REPAIRED."""
+    if task == TASK and ctx.incident and ctx.incident.known_incident_cases:
+        if any(not case.answer_text.strip() for case in ctx.incident.known_incident_cases):
+            raise ValueError("담당자가 기준 답안을 먼저 확인해야 합니다")
+        task = "draft_interview_task"
     template = prompts.get(task)
     res = DraftResult()
     if "incident" in template.input_model.model_fields and ctx.incident is not None:
@@ -512,9 +625,19 @@ async def draft_task(
             res.fail_reasons.append(f"{type(exc).__name__}: {str(exc)[:300]}")
             continue
         res.provenance.append(r.provenance)
-        parsed = shuffle_artifacts(r.parsed, f"{ctx.sub_label}|{ctx.industry_label}|{attempt}")
+        try:
+            parsed = shuffler(r.parsed, f"{ctx.sub_label}|{ctx.industry_label}|{attempt}")
+        except ValidationError as exc:
+            # 출력 스키마는 통과했지만 코드가 채운 전체 출력이 어긋남 — 실행을 멈추지 않고 이 시도만 실패로 (위치·종류만 남김)
+            where = ", ".join(f"{'.'.join(map(str, e['loc']))}:{e['type']}" for e in exc.errors())
+            logger.warning("%s attempt=%d fill_invalid %s", task, attempt + 1, where)
+            res.errors.append(
+                NodeError(node=task, code="FillValidationError", message="과제 서술 변환 실패")
+            )
+            res.fail_reasons.append(f"FillValidationError: {where[:300]}")
+            continue
         r = r.model_copy(update={"parsed": parsed})
-        problems = check(r.parsed, ctx) + (extra_check(r.parsed) if extra_check else [])
+        problems = checker(r.parsed, ctx) + (extra_check(r.parsed) if extra_check else [])
         logger.info(
             "%s attempt=%d problems=%d latency_ms=%d",
             task,
@@ -543,8 +666,45 @@ async def draft_task(
         res.flags.append(FLAG_DRAFT_FAILED)
         return res
     out, problems, res.provenance_id = best
+    if problems and patch:
+        # 걸린 칸만 고쳐 다시 검사 (spec/patch.py) — 재요청은 전체를 다시 써 같은 문장을 또 넣었다 (2026-11-11 명세 알파)
+        from task_spec.spec.patch import fix_fields
+
+        fixed, left, prov = await fix_fields(
+            out,
+            problems,
+            llm=llm,
+            prompts=prompts,
+            ontology_version=ctx.ontology_version,
+            checker=lambda o: checker(o, ctx) + (extra_check(o) if extra_check else []),
+        )
+        if prov is not None:
+            res.provenance.append(prov)
+        if fixed is not None:
+            res.patched = [p for p in problems if p not in left]
+            out, problems = fixed, left
     if problems:
-        out, res.anchors_ok = repair(out, ctx)
-        res.flags.append(FLAG_DRAFT_INVALID + "; ".join(problems))
+        out, res.anchors_ok = repairer(out, ctx)
+        # 고쳐 쓴 결과를 다시 검사해 남은 문제만 실패로 — 고쳐 쓰기가 푼 것은 코드가 고친 것으로 따로 보인다
+        left = checker(out, ctx) + (extra_check(out) if extra_check else [])
+        if fixed := [p for p in problems if p not in left]:
+            res.flags.append(FLAG_DRAFT_REPAIRED + "; ".join(fixed))
+        if left:
+            res.flags.append(FLAG_DRAFT_INVALID + "; ".join(left))
+    if trimmed := trimmed_artifacts(out):
+        res.flags.append(FLAG_ARTIFACT_TRIMMED + ", ".join(trimmed))
     res.output = out
     return res
+
+
+def trimmed_artifacts(out: Any) -> list[str]:
+    """코드가 줄인 자료 (schemas.domain.Artifact._fit_length) — 1단계·2단계 자료 모두."""
+    stages = [getattr(out, "artifacts", None) or []]
+    if (dbg := getattr(out, "debug_stage", None)) is not None:
+        stages.append([*(getattr(dbg, "artifacts", None) or [])])
+    return [
+        f"{label}{a.artifact_id}"
+        for label, arts in zip(("", "2단계 "), stages, strict=False)
+        for a in arts
+        if a.content.endswith(ARTIFACT_TRIMMED)
+    ]

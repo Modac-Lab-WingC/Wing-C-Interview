@@ -3,11 +3,11 @@
 재시도 정책 (이 한 곳에만 있다)
 | 증상                               | 처리                                         |
 | 빈 응답 (추론에 토큰 소진 등)        | reasoning_effort=low 로 1회                   |
-| 빈 응답 + 잘림, 추론 설정이 이미 low | 같은 설정으로 1회 다시 (추론 길이가 호출마다 달라 대개 살아난다) — 잘리지 않은 빈 응답은 예외 그대로 |
+| 빈 응답, 추론 설정이 이미 low       | 최대 MAX_RESAMPLES 회 다시 — 같은 설정(잘렸든 아니든), reasoning_off_last 호출(빌드 생성기)만 마지막은 추론 끔(NO_REASONING, 확인한 프로바이더만) — 내용 필터(finish_reason=content_filter)만 예외 그대로 |
 | TransientLLMError (429·5xx·연결)     | 지수 백오프 최대 3회                          |
 | 시간 초과 (APITimeoutError)          | 1회만 다시 (요청 제한 시간 LLM_TIMEOUT_SECONDS, 기본 300초) |
 | JSON 파싱·스키마 검증 실패           | 검증 에러를 붙여 1회 재요청, 그래도 실패면 예외 |
-| 출력 잘림 (finish_reason=length)     | 호출자가 split_on_truncation=True 일 때만: (추론 설정이 low 가 아니면 low 로 1회 · 빈 응답이면 같은 설정으로 1회) → OutputTruncated, 형식 재요청 없음 — 호출자가 입력을 나눈다. 기본(False)은 위 규칙 그대로 |
+| 출력 잘림 (finish_reason=length)     | 호출자가 split_on_truncation=True 일 때만: (추론 설정이 low 가 아니면 low 로 1회 · 빈 응답이면 같은 설정으로 1회 — MAX_SPLIT_RESAMPLES) → OutputTruncated, 형식 재요청 없음 — 호출자가 입력을 나눈다. 기본(False)은 위 규칙 그대로 |
 
 재시도·포기는 WARNING/ERROR 로그(프롬프트 ref·모델·사유·경과 ms)로 남긴다.
 메시지 본문·키 값은 로그·provenance·예외 메시지에 넣지 않는다.
@@ -26,7 +26,7 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from task_spec.llm.backend import ChatBackend, Completion, TransientLLMError, Usage
+from task_spec.llm.backend import ChatBackend, Completion, TextCallback, TransientLLMError, Usage
 from task_spec.llm.pricing import cost_usd
 from task_spec.prompting import AssembledPrompt, Message
 from task_spec.schemas import Provenance, TokenUsage
@@ -49,9 +49,19 @@ def is_reasoning_model(provider: str, model: str) -> bool:
 ALLOWED_PARAMS: dict[str, frozenset[str]] = {
     "openai": frozenset({"temperature", "max_tokens", "reasoning_effort", "top_p", "seed"}),
     "opencode": frozenset({"temperature", "max_tokens", "reasoning_effort", "top_p", "seed"}),
+    # 손 시범 진행자가 응시 플랫폼처럼 Gemini 를 쓴다 (OpenAI 호환 엔드포인트, eval/pilot — 2026-11-13 사용자)
+    "gemini": frozenset({"temperature", "max_tokens", "top_p"}),
 }
 
 MAX_TRANSIENT_RETRIES = 3
+# 빈 응답 + 잘림(추론이 상한을 다 씀)을 같은 설정으로 다시 부르는 횟수. 2026-11-09 측정: qwen3.8-flash 는 low 에서 추론이
+# 정확히 4096 토큰에서 끊기고 본문은 ~2k 토큰 — 빈 응답은 그 예산이 듣지 않는 가끔의 폭주라, 상한을 낮춰 빨리 실패시키고 여러 번 다시 부른다
+MAX_RESAMPLES = 3
+# 입력을 나눌 수 있는 호출(split_on_truncation — 주장 추출)은 1회 뒤 바로 돌려준다 (나눠 다시 부르는 편이 빠르다)
+# 마지막 재시도에서 추론을 끄는 값 (프로바이더별 — 확인한 곳만). 2026-11-09 확인: OpenCode qwen3.8-flash 는
+# reasoning_effort=none 이면 추론 0 으로 바로 답한다 (minimal 은 low 와 같음). 모르는 프로바이더는 low 로 다시 부른다
+NO_REASONING: dict[str, str] = {"opencode": "none"}
+MAX_SPLIT_RESAMPLES = 1
 # 시간 초과는 1번만 다시 시도한다 — 출력이 길어 생긴 초과는 같은 요청을 반복해도 대개 다시 넘는다
 # (2026-11-03 운영: 120초 × 4회 × 호출 여러 번으로 draft_spec 이 수십 분 멈춤)
 MAX_TIMEOUT_RETRIES = 1
@@ -66,9 +76,12 @@ class SchemaViolation(Exception):
 
 
 class EmptyResponse(Exception):
-    """재시도 후에도 빈 응답. provenance = 실패까지 쓴 토큰·비용 (본문 없음)."""
+    """재시도 후에도 빈 응답. provenance = 실패까지 쓴 토큰·비용 (본문 없음).
+    finish_reason = 마지막 호출이 끝난 이유 — length 면 추론·출력이 상한을 다 씀(잘림), stop 이면 그냥 빈 답.
+    2026-11-15 운영 계약 실패: 빈 응답이 잘림인지 그냥 빈 답인지 실패 사유로는 알 수 없어 builder 로그를 봐야 했다."""
 
     provenance: Provenance | None = None
+    finish_reason: str | None = None
 
 
 class OutputTruncated(EmptyResponse):
@@ -90,11 +103,38 @@ def _parse_json(content: str) -> Any:
     return json.loads(_FENCE.sub("", content.strip()))
 
 
-def _validation_summary(exc: Exception) -> str:
+def _violation_kinds(exc: Exception) -> str:
+    """로그용 — 어느 칸이 어떤 종류로 깨졌는지만 (위치·오류 종류). 메시지·값은 넣지 않는다 (원문이 섞일 수 있음)."""
     if isinstance(exc, ValidationError):
-        return "; ".join(
-            f"{'.'.join(map(str, e['loc'])) or '(root)'}: {e['msg']}" for e in exc.errors()[:10]
+        # 받은 값의 형식 이름만 (내용 아님) — 목록 칸에 무엇이 왔는지 가리게 (2026-11-15 #187 woori001: list_type 이 null 인지 글자인지 몰랐다)
+        return ";".join(
+            f"{'.'.join(map(str, e['loc'])) or '(root)'}:{e['type']}({type(e.get('input')).__name__})"
+            for e in exc.errors()[:5]
         )
+    return "json_parse"
+
+
+# 받은 값을 보여 줄 수 있는 꼴 — 영문 식별자 같은 짧은 값만 (자유 글·한글은 원문이 섞일 수 있어 넣지 않는다)
+_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_.\-]{0,39}")
+
+
+def _validation_summary(exc: Exception) -> str:
+    """재요청 문구·실패 사유 — 허용 값 밖(literal·enum)이면 받은 값도 앞에 붙인다 (짧은 값만). 2026-11-10 프론트 알파 fe7-dup:
+    '이 중 하나여야 함' 목록만 보여 줘 계약 3번이 같은 값을 반복했고, 실패 사유가 300자에서 잘려 무슨 값이었는지도 남지 않았다."""
+    if isinstance(exc, ValidationError):
+        parts = []
+        for e in exc.errors()[:10]:
+            loc = ".".join(map(str, e["loc"])) or "(root)"
+            got = e.get("input")
+            if (
+                e["type"] in ("literal_error", "enum")
+                and isinstance(got, str)
+                and _TOKEN.fullmatch(got)
+            ):
+                parts.append(f"{loc}: 받은 값 {got!r} 은 허용 값이 아님 — {e['msg']}")
+            else:
+                parts.append(f"{loc}: {e['msg']}")
+        return "; ".join(parts)
     return "JSON 파싱 실패"
 
 
@@ -119,9 +159,14 @@ class LLMClient:
         output: type[T] | None = None,
         *,
         split_on_truncation: bool = False,
+        reasoning_off_last: bool = False,
+        on_delta: TextCallback | None = None,
     ) -> LLMResult[T]:
         """split_on_truncation=True: 잘린 응답(finish_reason=length)을 형식 재요청 없이 OutputTruncated 로
-        돌려준다 (추론 설정이 low 가 아니면 low 로 1회 먼저). 입력을 나눠 다시 부를 수 있는 호출자만 켠다."""
+        돌려준다 (추론 설정이 low 가 아니면 low 로 1회 먼저). 입력을 나눠 다시 부를 수 있는 호출자만 켠다.
+        reasoning_off_last=True: 빈 응답+잘림 재시도의 마지막 한 번을 추론 없이 (NO_REASONING). 출력을 정적 검사·수리 루프가
+        다시 보는 빌드 생성기(계약·시작 코드·테스트·참조 구현)만 켠다 — 판정·선택·겹침 확인 같은 판단 호출은 끄고 둔다
+        (추론 없는 판단이 지원자 결과에 섞이지 않게, 2026-11-09 사용자 결정)."""
         out_model: type[T] = output or prompt.output_model  # type: ignore[assignment]
         provider, _, model = prompt.model.partition(":")
         backend = self._backends.get(provider)
@@ -143,7 +188,7 @@ class LLMClient:
         started = time.monotonic()
         schema_retry_used = False
         empty_retry_used = False
-        resample_used = False  # 빈 응답 + 잘림 (이미 low) → 같은 설정으로 1회
+        resamples = 0  # 빈 응답 + 잘림 (이미 low) → 같은 설정으로 MAX_RESAMPLES 회까지
 
         def record() -> Provenance:
             latency_ms = int((time.monotonic() - started) * 1000)
@@ -168,7 +213,14 @@ class LLMClient:
 
         while True:
             completion = await self._complete_with_backoff(
-                backend, model, messages, params, retries, ref=prompt.template.ref, started=started
+                backend,
+                model,
+                messages,
+                params,
+                retries,
+                ref=prompt.template.ref,
+                started=started,
+                on_delta=on_delta,
             )
             total = Usage(
                 total.input + completion.usage.input,
@@ -187,9 +239,9 @@ class LLMClient:
                 if (
                     not completion.content.strip()
                     and params.get("reasoning_effort") == "low"
-                    and not resample_used
+                    and resamples < MAX_SPLIT_RESAMPLES
                 ):
-                    resample_used = True
+                    resamples += 1
                     retries.append("empty_truncated->resample")
                     logger.warning(
                         "llm retry prompt=%s model=%s reason=empty_truncated elapsed_ms=%d",
@@ -211,6 +263,7 @@ class LLMClient:
                     continue
                 cut = OutputTruncated(f"{prompt.template.ref}: 출력 잘림 — {summary}")
                 cut.provenance = record()
+                cut.finish_reason = completion.finish_reason
                 logger.warning(
                     "llm truncated prompt=%s model=%s reason=output_truncated elapsed_ms=%d",
                     prompt.template.ref,
@@ -220,23 +273,50 @@ class LLMClient:
                 raise cut
 
             if not completion.content.strip():
+                # 빈 응답은 다시 부르면 대개 산다 — 잘림(추론이 상한을 다 씀, 추론 길이는 호출마다 다름)이든 아니든. 내용 필터만은
+                # 같은 입력에 같은 결정이라 다시 부르지 않는다. 2026-11-15: 잘리지 않은 빈 응답은 재시도 없이 바로 실패해 알파 둘
+                # (retry-lig024 gen_public@8 두 번 · g187c woori001 plan_contract@30)이 생성기와 무관하게 떨어졌다 — 잘린 빈 응답
+                # 재시도(2026-11-05·09 측정)만 있었고 잘리지 않은 것을 뺀 근거는 없었다
+                kind = (
+                    "empty_truncated" if completion.finish_reason == "length" else "empty_resample"
+                )
                 if (
-                    completion.finish_reason == "length"
+                    completion.finish_reason != "content_filter"
                     and params.get("reasoning_effort") == "low"
-                    and not resample_used
-                ):  # 추론이 상한을 다 씀 — 추론 길이는 호출마다 달라 같은 설정으로 다시 부르면 대개 산다
-                    resample_used = True
-                    retries.append("empty_truncated->resample")
+                    and resamples < MAX_RESAMPLES
+                ):
+                    resamples += 1
+                    # 마지막 한 번은 추론을 끈다 — 폭주가 이어져도 빈 응답으로 끝나지 않게 (품질은 정적 검사·수리 루프가 본다)
+                    off = (
+                        NO_REASONING.get(provider)
+                        if reasoning_off_last and resamples == MAX_RESAMPLES
+                        else None
+                    )
+                    retries.append(
+                        f"{kind}->reasoning_effort={off}" if off else f"{kind}->resample"
+                    )
                     logger.warning(
-                        "llm retry prompt=%s model=%s reason=empty_truncated elapsed_ms=%d",
+                        "llm retry prompt=%s model=%s reason=%s finish=%s%s elapsed_ms=%d",
                         prompt.template.ref,
                         prompt.model,
+                        kind,
+                        completion.finish_reason,
+                        f" next=reasoning_effort={off}" if off else "",
                         int((time.monotonic() - started) * 1000),
                     )
+                    if off:
+                        params = {**params, "reasoning_effort": off}
                     continue
-                if empty_retry_used or params.get("reasoning_effort") == "low":
-                    empty = EmptyResponse(f"{prompt.template.ref}: 빈 응답")
+                if empty_retry_used or params.get("reasoning_effort") in (
+                    "low",
+                    *NO_REASONING.values(),
+                ):
+                    empty = EmptyResponse(
+                        f"{prompt.template.ref}: 빈 응답 (finish_reason={completion.finish_reason}, "
+                        f"재시도 {','.join(retries) or '없음'})"
+                    )
                     empty.provenance = record()
+                    empty.finish_reason = completion.finish_reason
                     raise empty
                 empty_retry_used = True
                 retries.append("empty_response->reasoning_effort=low")
@@ -261,9 +341,10 @@ class LLMClient:
                 schema_retry_used = True
                 retries.append("schema_violation")
                 logger.warning(
-                    "llm retry prompt=%s model=%s reason=schema_violation elapsed_ms=%d",
+                    "llm retry prompt=%s model=%s reason=schema_violation where=%s elapsed_ms=%d",
                     prompt.template.ref,
                     prompt.model,
+                    _violation_kinds(exc),
                     int((time.monotonic() - started) * 1000),
                 )
                 messages = [
@@ -301,12 +382,15 @@ class LLMClient:
         *,
         ref: str = "",
         started: float | None = None,
+        on_delta: TextCallback | None = None,
     ) -> Completion:
         attempt = 0
         timeouts = 0
         t0 = started if started is not None else time.monotonic()
         while True:
             try:
+                if on_delta is not None:
+                    return await backend.complete(model, messages, params, on_delta=on_delta)
                 return await backend.complete(model, messages, params)
             except TransientLLMError as exc:
                 kind = str(exc)

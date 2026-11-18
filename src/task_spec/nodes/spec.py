@@ -22,16 +22,23 @@ from task_spec.schemas import (
     ApprovalDecision,
     CommonRef,
     NodeError,
+    PostingProfile,
     PublicIncident,
     RunState,
     SlotAssignment,
     TaskItem,
+    TaskKind,
     TaskSpec,
 )
+from task_spec.spec.analysis_request import TASK as ANALYSIS_TASK
+from task_spec.spec.analysis_request import apply_analysis, draft_analysis_request
 from task_spec.spec.build import build_common
 from task_spec.spec.draft import TASK as DRAFT_TASK
 from task_spec.spec.draft import apply, draft_task, safe_reviewer_note
-from task_spec.spec.incidents import incident_ref
+from task_spec.spec.feature import TASK as FEATURE_TASK
+from task_spec.spec.feature import apply_feature, draft_feature_task, uses_seed
+from task_spec.spec.incidents import feature_incident, feature_ref, incident_ref
+from task_spec.spec.kind import choose_task_kind
 from task_spec.spec.questions import TASK as Q_TASK
 from task_spec.spec.questions import build_slot_verifications
 from task_spec.spec.slots import TASK as SLOT_TASK
@@ -45,10 +52,18 @@ ApprovalRoute = Literal["finalize", "draft_spec", "__end__"]
 FLAG_NO_DRAFTER = "draft_task 미연결 — 결정적 골격만 (제목·상황·행동 기준 없음)"
 SKELETON_REF = "skeleton"
 FLAG_REUSED_DRAFT = "이 공고의 공통 과제가 아직 승인되지 않은 초안을 재사용함 — 이 명세를 승인하면 그 판이 공고 공통 과제로 승인됨"
+FLAG_FEATURE_DEFERRED = (
+    "기능 개발형 대상 공고지만 기능형 기본값이 꺼져 있어(평가 전 — feature_task_default) 이슈형으로 생성, "
+    "승인자가 수정 요청에서 유형을 기능형으로 바꿀 수 있음 — "
+)
+FLAG_FEATURE_SKELETON = (
+    "기능 개발형 — 서술(draft_feature_task) 미연결, 결정적 골격만 "
+    "(공개 요구·숨은 요구·2단계 디버깅 없음)"
+)
 
 
-def _uses_incident(prompts: PromptRegistry) -> bool:
-    return "incident" in prompts.get(DRAFT_TASK).input_model.model_fields
+def _uses_incident(prompts: PromptRegistry, task: str = DRAFT_TASK) -> bool:
+    return "incident" in prompts.get(task).input_model.model_fields
 
 
 def _has_prompt(prompts: PromptRegistry | None, task: str) -> bool:
@@ -61,6 +76,40 @@ def _has_prompt(prompts: PromptRegistry | None, task: str) -> bool:
     return True
 
 
+async def choose_kind(
+    profile: PostingProfile,
+    posting_id: str,
+    ontology_version: str,
+    *,
+    store: CommonTaskRepo | None,
+    requested: TaskKind | None,
+    current: TaskKind | None,
+    rule_feature_on: bool,
+) -> tuple[TaskKind, list[str]]:
+    """공통 과제 유형 (spec/kind.py 우선순위): 승인자 지정 → (revise 중) 지금 명세의 유형 →
+    이 공고에서 승인된 판의 유형 → 기본값 규칙.
+
+    revise 에 유형이 없으면 직전 명세의 유형을 유지한다 — 기능형으로 바꾼 뒤 문구만 고치거나 확장 문항만 다시 만들 때
+    유형이 기본값으로 되돌아가지 않게.
+
+    기본값 규칙이 feature 인데 기본값이 꺼져 있으면(rule_feature_on=False — 평가 전이거나 기능형 서술 미연결)
+    incident 로 만든다 (지금 동작 유지) — 명세 단위 flag. 승인자 지정·승인된 판이 feature 면 그대로 feature
+    (기능형 서술이 없으면 골격만, 과제 flag).
+    """
+    if requested is not None:
+        return requested, []
+    if current is not None:
+        return current, []
+    if store is not None:
+        approved = await store.approved_kind(posting_id, ontology_version)
+        if approved is not None:
+            return approved, []
+    choice = choose_task_kind(profile)
+    if choice.kind == "feature" and not rule_feature_on:
+        return "incident", [FLAG_FEATURE_DEFERRED + choice.basis]
+    return choice.kind, []
+
+
 def make_draft_spec(
     ontology: OntologyRepository | None,
     rel: Relatedness | None = None,
@@ -68,6 +117,7 @@ def make_draft_spec(
     prompts: PromptRegistry | None = None,
     store: CommonTaskRepo | None = None,
     incidents: dict[str, PublicIncident] | None = None,
+    feature_default: bool = False,
 ) -> Callable[[RunState], Awaitable[dict[str, Any]]]:
     """공통 과제 = 결정적 골격 + 서술(LLM). 공고·온톨로지만 쓴다 — 지원자 문서·주장을 읽지 않는다 (불변식 3).
 
@@ -75,6 +125,9 @@ def make_draft_spec(
     revise 로 돌아오면 재사용하지 않고 승인자 수정 요청을 넣어 새 판을 만든다. 경험 검증 과제는 PR-4b.
     """
     drafter_ready = llm is not None and prompts is not None
+    # 기능형 서술(draft_feature_task) — 프롬프트가 있으면 승인자 지정·승인된 판에 쓴다.
+    # 기본값 규칙으로 기능형을 고르는 것은 feature_default(설정 feature_task_default, 평가 PR-4 뒤 켬)까지 막는다
+    feature_ready = drafter_ready and _has_prompt(prompts, FEATURE_TASK)
 
     async def draft_spec(state: RunState) -> dict[str, Any]:
         state, lowered = _apply_downgrade(state, rel)
@@ -88,6 +141,28 @@ def make_draft_spec(
         update: dict[str, Any] = {}
         p = state.posting_profile
         if p is not None:
+            revise = (
+                state.approval if state.approval and state.approval.status == "revise" else None
+            )
+            redo_common = revise is not None and revise.revise_target != "verification"
+            # v2 기능형은 그 직군 공개 사례에 기능형 재료(feature)가 있어야 한다 — 없으면 기본값 규칙에서 뺀다
+            seed_ok = bool(
+                (inc0 := feature_incident(incidents, p.sub or "", p.posting_id)) and inc0.feature
+            )
+            seed_needed = feature_ready and prompts is not None and uses_seed(prompts)
+            kind, kind_flags = await choose_kind(
+                p,
+                state.posting_id,
+                state.ontology_version,
+                store=store,
+                requested=revise.task_kind if revise is not None and redo_common else None,
+                current=(
+                    state.spec.common_tasks[0].task_kind
+                    if revise is not None and state.spec is not None and state.spec.common_tasks
+                    else None
+                ),
+                rule_feature_on=feature_default and feature_ready and (seed_ok or not seed_needed),
+            )
             built = await build_common(
                 p,
                 state.evidence,
@@ -96,27 +171,50 @@ def make_draft_spec(
                 ontology=ontology,
                 rel=rel,
                 incidents=incidents,
+                task_kind=kind,
             )
-            flags = built.flags
+            flags = [*built.flags, *kind_flags]
             task = built.task
             if task is not None:
-                use_llm = built.ctx is not None and drafter_ready
-                prompt_ref = prompts.get(DRAFT_TASK).ref if use_llm and prompts else SKELETON_REF
+                llm_ready = built.ctx is not None and drafter_ready  # 경험 검증 질문(LLM)용
+                draft_name = FEATURE_TASK if kind == "feature" else DRAFT_TASK
+                use_llm = llm_ready and (kind == "incident" or feature_ready)
+                if use_llm and prompts is not None:
+                    prompt_ref = prompts.get(draft_name).ref  # 유형마다 프롬프트가 달라 다른 판
+                else:
+                    # 유형이 다르면 다른 판 (같은 공고라도)
+                    prompt_ref = f"{SKELETON_REF}+feature" if kind == "feature" else SKELETON_REF
                 use_slots = use_llm and ontology is not None and _has_prompt(prompts, SLOT_TASK)
                 if use_slots and prompts is not None:
                     # 슬롯 프롬프트가 바뀌어도 새 판 — 공통 과제와 슬롯은 함께 승인된다
                     prompt_ref = f"{prompt_ref}+{prompts.get(SLOT_TASK).ref}"
+                # 문제 분석 판(요청 글·사실, analysis-stage.md §5) — CURRENT 가 있을 때만 (평가 전에는 건너뜀, 2026-11-16 사용자).
+                # 판이 바뀌면 공통 과제도 새 판 — 예전 판(요청 글 없음)과 섞이지 않게
+                use_analysis = use_llm and kind == "feature" and _has_prompt(prompts, ANALYSIS_TASK)
+                if use_analysis and prompts is not None:
+                    prompt_ref = f"{prompt_ref}+{prompts.get(ANALYSIS_TASK).ref}"
                 inc = built.ctx.incident if built.ctx is not None else None
-                if use_llm and prompts is not None and inc is not None and _uses_incident(prompts):
+                if (
+                    use_llm
+                    and prompts is not None
+                    and inc is not None
+                    and kind == "feature"
+                    and inc.feature is not None
+                    and uses_seed(prompts)
+                ):
+                    # 기능형 재료 지문 — 재료를 고치면 기능형 새 판 (이슈형 판은 그대로)
+                    prompt_ref = f"{prompt_ref}+{feature_ref(inc)}"
+                elif (
+                    use_llm
+                    and prompts is not None
+                    and inc is not None
+                    and _uses_incident(prompts, draft_name)
+                ):
                     # 사례 내용이 바뀌어도 새 판 — 고치기 전 사례로 만든 초안을 다시 쓰지 않게
                     prompt_ref = f"{prompt_ref}+{incident_ref(inc)}"
                 key = CommonKey(state.posting_id, state.ontology_version, prompt_ref)
-                revise = (
-                    state.approval if state.approval and state.approval.status == "revise" else None
-                )
                 note, note_flags = safe_reviewer_note(revise.comment if revise else None)
                 flags = [*flags, *note_flags]  # 수정 요청을 보내지 못했으면 명세 단위로 알린다
-                redo_common = revise is not None and revise.revise_target != "verification"
                 redo_verify = revise is None or revise.revise_target != "common"
                 reused = (
                     await store.reusable(key) if store is not None and not redo_common else None
@@ -139,19 +237,42 @@ def make_draft_spec(
                     )
                 else:
                     if not use_llm:
+                        no_draft = FLAG_FEATURE_SKELETON if kind == "feature" else FLAG_NO_DRAFTER
                         task = task.model_copy(
-                            update={"review_flags": [*task.review_flags, FLAG_NO_DRAFTER]}
+                            update={"review_flags": [*task.review_flags, no_draft]}
                         )
                     else:
                         assert built.ctx is not None and llm is not None and prompts is not None
-                        res = await draft_task(
-                            built.ctx,
-                            llm=llm,
-                            prompts=prompts,
-                            reviewer_note=note if redo_common else None,
-                        )
-                        task = apply(task, res)
+                        if kind == "feature":
+                            res = await draft_feature_task(
+                                built.ctx,
+                                llm=llm,
+                                prompts=prompts,
+                                reviewer_note=note if redo_common else None,
+                            )
+                            task = apply_feature(task, res)
+                        else:
+                            res = await draft_task(
+                                built.ctx,
+                                llm=llm,
+                                prompts=prompts,
+                                reviewer_note=note if redo_common else None,
+                            )
+                            task = apply(task, res)
                         update = {"provenance": res.provenance, "errors": res.errors}
+                        if use_analysis and task.title:
+                            ares = await draft_analysis_request(
+                                task,
+                                built.ctx,
+                                llm=llm,
+                                prompts=prompts,
+                                reviewer_note=note if redo_common else None,
+                            )
+                            task = apply_analysis(task, ares)
+                            update = {
+                                "provenance": [*update["provenance"], *ares.provenance],
+                                "errors": [*update["errors"], *ares.errors],
+                            }
                         if use_slots and task.title:
                             assert ontology is not None
                             sres = await build_slots(
@@ -196,7 +317,7 @@ def make_draft_spec(
                     ]
                     assignments = list(state.spec.slot_assignments)
                 elif (
-                    use_llm
+                    llm_ready
                     and llm is not None
                     and prompts is not None
                     and _has_prompt(prompts, Q_TASK)
@@ -350,14 +471,28 @@ def make_finalize(
         if state.spec is None or state.approval is None or state.approval.status != "approved":
             raise RuntimeError("finalize: 승인되지 않은 명세는 확정할 수 없습니다")
         if store is not None:
-            for r in state.spec.common_refs:
-                await store.approve(r.common_id, state.approval.reviewer, state.approval.at)
+            ids = [r.common_id for r in state.spec.common_refs]
+            gone = await store.missing(ids)
+            if gone:  # API 가 승인 전에 막지만 (409), 그 사이 지워진 경우에도 사유를 남긴다
+                raise CommonTaskMissing(gone)
+            for cid in ids:
+                await store.approve(cid, state.approval.reviewer, state.approval.at)
         return {"spec": state.spec.model_copy(update={"approval": state.approval})}
 
     return finalize
 
 
 finalize = make_finalize()
+
+
+class CommonTaskMissing(RuntimeError):
+    """명세가 가리키는 공통 과제 판이 저장소에 없다 (DB 정리 등) — 같은 공고로 명세를 다시 만든다."""
+
+    def __init__(self, common_ids: list[str]) -> None:
+        self.common_ids = common_ids
+        super().__init__(
+            f"공통 과제가 저장소에 없습니다: {', '.join(common_ids)} — 같은 공고로 명세를 다시 만드세요"
+        )
 
 
 def _summarize(exc: ValidationError) -> str:

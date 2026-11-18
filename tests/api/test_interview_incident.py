@@ -6,7 +6,6 @@ import copy
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -19,6 +18,10 @@ from task_spec.llm.backend import Completion
 from task_spec.llm.fake import FakeBackend
 from task_spec.prompting import PromptRegistry
 from task_spec.schemas import PublicIncident
+from task_spec.schemas.interview_answer import (
+    InterviewAnswerCheckOutput,
+    InterviewAnswerOutput,
+)
 from task_spec.schemas.interview_incident import IncidentInterviewOutput
 from tests.api.conftest import make_settings
 
@@ -33,6 +36,87 @@ FACTS = {
 PROJECT = "[개요]\n가상 배송 서비스\n[기능 명세]\n상태 기록 API\n[알려진 문제]\n" + "\n".join(
     FACTS.values()
 )
+
+
+SUCCESS = {
+    "reproduction": "응답 유실 뒤 같은 요청을 재시도한다",
+    "expected_result": "상태가 중복 저장되지 않아야 한다",
+    "invariants": "통신 실패 뒤에도 정상 복구할 수 있어야 한다",
+    "verification": "같은 요청을 재시도하고 저장 결과를 대조한다",
+    "alternatives": "중복 저장을 막고 복구를 유지하는 방법을 인정한다",
+}
+
+
+def answer_output(**updates):
+    return InterviewAnswerOutput(
+        **{
+            "answer_text": "[재현 조건] 응답 유실 뒤 재시도\n[성공 기준] 상태가 중복 저장되지 않아야 한다\n[지켜야 할 조건] 통신 실패 뒤에도 정상 복구할 수 있어야 한다\n[확인 방법] 같은 요청을 재시도하고 저장 결과를 대조한다\n[인정할 해법과 조건] 중복 저장을 막고 복구를 유지하는 방법을 인정한다",
+            "trap_answer_text": "[실패한 판단] 재시도 금지\n[실패를 가르는 근거] 통신 실패 복구를 막음\n[올바른 판단 기준] 중복 저장을 막으면서 복구를 유지한다",
+            "evidence": [SUCCESS["expected_result"], FACTS["root_cause"]],
+            **updates,
+        }
+    )
+
+
+def check_output(*, answer=None, trap=True, updates=None):
+    answer = answer or answer_output()
+    texts = [(False, answer.answer_text), *([(True, answer.trap_answer_text)] if trap else [])]
+    return InterviewAnswerCheckOutput.model_validate(
+        {
+            "claims": [
+                {
+                    "text": line,
+                    "is_trap": is_trap,
+                    "status": "pass",
+                    "evidence": [SUCCESS["expected_result"]],
+                    "reason": "담당자 입력과 조건을 대조함",
+                }
+                for is_trap, text in texts
+                for line in text.splitlines()
+                if line.strip()
+                and not (line.strip().startswith("[") and line.strip().endswith("]"))
+            ],
+            "checks": [
+                {
+                    "topic": topic,
+                    "status": "pass",
+                    "reason": "원문 요구와 답안의 판정 조건이 일치함",
+                }
+                for topic in (
+                    "grounding",
+                    "causality",
+                    "correct_solution",
+                    "alternatives",
+                    "trap_discrimination",
+                    "verification",
+                )
+            ],
+            "probes": [
+                {"probe_id": "p1", "verdict": "accept", "reason": "성공 조건을 만족함"},
+                *(
+                    [
+                        {
+                            "probe_id": "p2",
+                            "verdict": "reject",
+                            "reason": "실패 관찰과 복구 요구 위반",
+                        }
+                    ]
+                    if trap
+                    else []
+                ),
+            ],
+            "questions": [],
+            **(updates or {}),
+        }
+    )
+
+
+async def success_step(client, backend, store):
+    push(backend, answer_output())
+    push(backend, check_output(trap=not store.row["state"]["trap_answers"].get("unknown")))
+    response = await post(client, store, "success", **SUCCESS)
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 def case() -> PublicIncident:
@@ -138,119 +222,21 @@ async def confirmed_case(client, backend, store):
     push(backend, complete_output())
     review = await post(client, store, "project", text=PROJECT)
     assert review.status_code == 200, review.text
-    draft = review.json()["incident_draft"]
+    trapped = await post(
+        client,
+        store,
+        "trap",
+        attempted_fix=FACTS["naive_fix"],
+        observed_result="복구가 막힘",
+        why_failed=FACTS["why_naive_fails"],
+    )
+    assert trapped.status_code == 200, trapped.text
+    draft = (await success_step(client, backend, store))["incident_draft"]
     confirmed = await post(
         client, store, "incident/confirm", incident=draft, reviewer="가상 확인자"
     )
     assert confirmed.status_code == 200, confirmed.text
     return confirmed.json()
-
-
-async def test_registered_ontology_posting_reuses_outcome_and_case_facts(session):
-    client, backend, store, app, _ = session
-    posting_id = "fake_company#backend"
-    outcome = "중복 없이 실패한 배치를 복구하고 절차를 문서화합니다."
-    app.state.ontology = SimpleNamespace(
-        version=SimpleNamespace(version="onto-test"),
-        fetch=AsyncMock(
-            side_effect=[
-                [
-                    dict(
-                        id=posting_id,
-                        company="가상 회사",
-                        position_name="백엔드 개발자",
-                        sub="sw.backend",
-                        secondary_sub=None,
-                        industry_id="test",
-                        in_pilot=True,
-                    )
-                ],
-                [],
-                [],
-                [
-                    {"text": text}
-                    for text in (
-                        "상태 기록 API를 개발합니다.",
-                        f"입사 후 90일 안에 {outcome}",
-                        *FACTS.values(),
-                        "문의: hello@example.com",
-                    )
-                ],
-            ]
-        ),
-    )
-    response = await client.post("/interviews", json={"posting_id": posting_id})
-    assert response.status_code == 201, response.text
-    state = response.json()
-    assert state["posting_id"] == posting_id
-    assert state["company"] == "가상 회사"
-    assert state["incident_sub"] == "sw.backend"
-    assert state["team_context"] == {"expected_outcome_90_days": outcome}
-    assert state["registered_posting"]["question_fields"] == ["decision_situation"]
-    assert "판단이 갈렸던" in state["messages"][0]["text"]
-    assert "hello@example.com" not in state["jd_text"]
-
-    result = await post(client, store, "messages", text="아직 미정")
-    assert result.status_code == 200 and result.json()["stage"] == "project"
-    assert result.json()["posting_id"] == posting_id
-    assert result.json()["team_context"] == state["team_context"]
-    assert not backend.calls
-
-    push(backend, complete_output())
-    review = await post(client, store, "project", text="")
-    assert review.status_code == 200, review.text
-    assert review.json()["stage"] == "incident_review"
-    assert review.json()["incident_draft"]["root_cause"] == FACTS["root_cause"]
-
-
-async def test_registered_provisional_posting_asks_only_missing_team_context(session):
-    client, backend, store, app, _ = session
-    posting_id = "prov-fake"
-    posting = dict(
-        id=posting_id,
-        company="가상 회사",
-        title="백엔드 개발자",
-        sub="sw.backend",
-        secondary_sub=None,
-        industry_id="test",
-        ontology_version="onto-test",
-        lines=[dict(line_id="l1", section="duties", text="운영 업무", kind="unmatched")],
-    )
-    lookup = AsyncMock(return_value=posting)
-    app.state.postings.store = SimpleNamespace(get_provisional=lookup)
-    app.state.postings.lists.subs = {"sw.backend": {"in_pilot": True}}
-    response = await client.post("/interviews", json={"posting_id": posting_id})
-    assert response.status_code == 201, response.text
-    state = response.json()
-    assert state["registered_posting"]["question_fields"] == [
-        "expected_outcome_90_days",
-        "decision_situation",
-    ]
-    assert "90일" in state["messages"][0]["text"]
-    first = await post(client, store, "messages", text="운영 대응 기준을 문서로 남깁니다.")
-    assert "판단이 갈렸던" in first.json()["messages"][-1]["text"]
-    second = await post(
-        client, store, "messages", text="장애 범위와 대응 시간을 기준으로 조치를 선택"
-    )
-    assert second.status_code == 200 and second.json()["stage"] == "project"
-    assert (
-        second.json()["team_context"]["decision_situation"]
-        == "장애 범위와 대응 시간을 기준으로 조치를 선택"
-    )
-    assert second.json()["posting_id"] == posting_id
-    assert not backend.calls
-
-    posting["lines"][0]["text"] = (
-        "입사 후 90일 내 기대 성과: 점검표를 완성합니다.\n"
-        "판단이 갈린 상황과 기준: 긴급한 요청은 영향 범위로 처리 순서를 정합니다."
-    )
-    known = await client.post("/interviews", json={"posting_id": posting_id})
-    assert known.status_code == 201 and known.json()["stage"] == "project"
-    assert known.json()["registered_posting"]["question_fields"] == []
-    lookup.return_value = None
-    assert (
-        await client.post("/interviews", json={"posting_id": "prov-missing"})
-    ).status_code == 404
 
 
 async def test_followup_then_fresh_json_confirmation_and_invalidation(session):
@@ -271,7 +257,18 @@ async def test_followup_then_fresh_json_confirmation_and_invalidation(session):
     push(backend, complete_output())
     reply = await post(client, store, "messages", text=FACTS["root_cause"])
     assert reply.status_code == 200, reply.text
-    state = reply.json()
+    assert reply.json()["stage"] == "trap_interview"
+    trapped = await post(
+        client,
+        store,
+        "trap",
+        attempted_fix=FACTS["naive_fix"],
+        observed_result="복구가 막힘",
+        why_failed=FACTS["why_naive_fails"],
+    )
+    assert trapped.status_code == 200, trapped.text
+    assert trapped.json()["stage"] == "success_interview"
+    state = await success_step(client, backend, store)
     assert state["stage"] == "incident_review" and state["incident_confirmed"] is None
     draft = PublicIncident.model_validate(state["incident_draft"])
     assert draft.incident_id == "pub:sw.backend:interview-fake"
@@ -327,7 +324,7 @@ async def test_public_case_requires_explicit_selection_and_confirmation(session)
             reviewer="확인자",
         )
     ).status_code == 422
-    response = await post(client, store, "incident/confirm", incident=draft, reviewer="확인자")
+    response = await post(client, store, "incident/confirm", incident=draft)
     assert response.status_code == 200
     assert interviews._incident(store.row["state"])[1] == "public_fixed"
 
@@ -345,23 +342,6 @@ async def test_secrets_and_bad_model_output_do_not_advance_or_save(session):
     assert store.row == previous
 
 
-async def test_undecided_reply_is_saved_but_does_not_complete_a_case(session):
-    client, backend, store, _, _ = session
-    project = "\n".join(text for field, text in FACTS.items() if field != "symptom")
-    push(
-        backend, IncidentInterviewOutput(missing_fields=["symptom"], question="어떤 증상이었나요?")
-    )
-    assert (await post(client, store, "project", text=project)).status_code == 200
-    evidence = {**{k: [v] for k, v in FACTS.items()}, "symptom": ["미정"]}
-    push(backend, complete_output(evidence=evidence))
-    reply = await post(client, store, "messages", text="미정")
-    assert reply.status_code == 200, reply.text
-    state = reply.json()
-    assert state["stage"] == "incident_interview"
-    assert state["incident_missing"] == ["symptom"]
-    assert state["incident_messages"][-2] == {"role": "user", "text": "미정"}
-
-
 def test_grounding_blocks_fake_quotes_unknown_cause_and_invented_numbers():
     kwargs = dict(interview_id="int-fake", sub="sw.backend", source=PROJECT, company="가상 회사")
     bad = complete_output(evidence={k: ["존재하지 않는 근거"] for k in FACTS})
@@ -374,6 +354,11 @@ def test_grounding_blocks_fake_quotes_unknown_cause_and_invented_numbers():
         )[0]
         is None
     )
+    undecided = {**{k: [v] for k, v in FACTS.items()}, "symptom": ["미정"]}
+    draft, missing, _ = prepare_incident(
+        complete_output(evidence=undecided), **{**kwargs, "source": PROJECT + "\n미정"}
+    )
+    assert draft is None and missing == ["symptom"]
     invented = complete_output(incident=case().model_copy(update={"symptom": "동시 요청 999개"}))
     with pytest.raises(ValueError, match="수치"):
         prepare_incident(invented, **kwargs)
@@ -390,3 +375,24 @@ async def test_legacy_working_copy_returns_to_incident_review_but_snapshots_surv
     state = (await client.get("/interviews/int-fake")).json()
     assert state["stage"] == "incident_interview"
     assert store.snapshots[1]["payload"] == {"legacy": "approved"}
+
+
+async def test_continue_without_reviewer_keeps_validation_and_records_the_selected_version(session):
+    client, backend, store, _, _ = session
+    push(backend, complete_output())
+    await post(client, store, "project", text=PROJECT)
+    await post(client, store, "trap", unknown=True)
+    state = await success_step(client, backend, store)
+    draft = state["incident_draft"]
+    edited = copy.deepcopy(draft)
+    edited["known_incident_cases"][0]["answer_text"] += "\n추가로 쓴 기준"
+    assert (await post(client, store, "incident/confirm", incident=edited)).status_code == 422
+    response = await post(client, store, "incident/confirm", incident=draft)
+    assert response.status_code == 200, response.text
+    selected = response.json()
+    assert selected["stage"] == "competencies"
+    assert selected["incident_confirmed"] == draft
+    record = selected["incident_confirmation"]
+    assert set(record) == {"at", "revision", "sha256"}
+    assert record["revision"] == state["revision"]
+    assert record["sha256"] == interviews._incident_digest(PublicIncident.model_validate(draft))

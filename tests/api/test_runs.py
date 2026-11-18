@@ -5,14 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
+from langgraph.checkpoint.base import empty_checkpoint
 
 from tests.api.conftest import (
     FAKE_FILE,
     FAKE_OPENAI_KEY,
     FAKE_OPENCODE_KEY,
     AppFactory,
+    FakeOntology,
+    FakeProvisional,
     reviewer_decision,
     wait_status,
 )
@@ -100,6 +104,37 @@ async def test_approve_when_not_pending_is_409(client: httpx.AsyncClient) -> Non
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "approval_not_pending"
     assert resp.json()["error"]["run_id"] == run_id
+
+
+class _GoneCommonStore:
+    """명세가 가리키는 공통 과제 판이 모두 지워진 저장소 (가짜)."""
+
+    def __init__(self) -> None:
+        self.asked: list[list[str]] = []
+
+    async def missing(self, common_ids: list[str]) -> list[str]:
+        self.asked.append(list(common_ids))
+        return ["ct-gone"]
+
+
+async def test_approve_when_common_task_gone_is_409_and_run_stays_pending(
+    client: httpx.AsyncClient,
+) -> None:
+    run_id = await _create(client)
+    await wait_status(client, run_id, "awaiting_approval")
+    store = _GoneCommonStore()
+    client._transport.app.state.common_store = store  # type: ignore[attr-defined]
+
+    resp = await client.post(f"/runs/{run_id}/approve", json=reviewer_decision("approved"))
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "common_task_gone"
+    assert "ct-gone" in resp.json()["error"]["message"]
+    assert store.asked  # 명세의 공통 과제 참조로 물었다
+    # 실행은 그대로 승인 대기 — 확정(finalize)을 돌리지 않았다
+    assert (await client.get(f"/runs/{run_id}")).json()["status"] == "awaiting_approval"
+    # 반려는 공통 과제를 승인하지 않으므로 막지 않는다
+    resp = await client.post(f"/runs/{run_id}/approve", json=reviewer_decision("rejected"))
+    assert resp.status_code == 202
 
 
 async def test_unknown_run_is_404(client: httpx.AsyncClient) -> None:
@@ -244,3 +279,91 @@ async def test_promote_overlap_via_approve(client: httpx.AsyncClient) -> None:
             if body["spec"]["revision"] == 2:
                 break
             await asyncio.sleep(0.02)
+
+
+async def test_list_runs_newest_first_with_status_filter(client: httpx.AsyncClient) -> None:
+    """실행 목록 (2026-11-18 — 관리 화면을 Wing admin-fe 로 옮기며 '최근 실행'을 브라우저 저장소 대신 서버에서).
+    상태·공고·시각만 — 명세 초안·승인 요약은 GET /runs/{id}. 같은 체크포인터의 빌드 승인 thread 는 빠진다."""
+    first = await _create(client)
+    await wait_status(client, first, "awaiting_approval")
+    await client.post(f"/runs/{first}/approve", json=reviewer_decision("rejected"))
+    await wait_status(client, first, "rejected")
+    second = await _create(client)
+    await wait_status(client, second, "awaiting_approval")
+    saver = client._transport.app.state.graph.checkpointer  # type: ignore[attr-defined]
+    await saver.aput(
+        {"configurable": {"thread_id": "build-ct-0123456789ab-b1-가상", "checkpoint_ns": ""}},
+        empty_checkpoint(),
+        {"source": "input", "step": -1, "parents": {}},
+        {},
+    )
+
+    rows = (await client.get("/runs")).json()
+    assert [(r["run_id"], r["status"]) for r in rows] == [
+        (second, "awaiting_approval"),
+        (first, "rejected"),
+    ]
+    assert set(rows[0]) == {
+        "run_id",
+        "status",
+        "current_node",
+        "revision",
+        "posting_id",
+        "company_id",
+        "company",
+        "company_known",
+        "started_at",
+        "updated_at",
+    }
+    assert rows[0]["posting_id"] == "posting-fake-001" and rows[0]["revision"] == 1
+    assert rows[0]["current_node"] == "approval"
+    assert rows[0]["company_id"] is None  # 온톨로지·공고 저장소가 없으면 회사를 모른다
+    assert rows[1]["started_at"] < rows[0]["started_at"] <= rows[0]["updated_at"]
+
+    pending = (await client.get("/runs", params={"status": "awaiting_approval"})).json()
+    assert [r["run_id"] for r in pending] == [second]
+    both = await client.get("/runs", params=[("status", "rejected"), ("status", "running")])
+    assert [r["run_id"] for r in both.json()] == [first]
+    assert [r["run_id"] for r in (await client.get("/runs?limit=1")).json()] == [second]
+    assert (await client.get("/runs", params={"status": "가상"})).status_code == 422
+    assert (await client.get("/runs", params={"limit": 0})).status_code == 422
+
+
+async def test_list_runs_by_company_including_companies_not_in_ontology(
+    client: httpx.AsyncClient,
+) -> None:
+    """회사로 묶고 거르기 — 회사 id 는 표기에서 공백·법인 표기를 뺀 값. 임시 공고의 표기가 온톨로지 회사와 같으면 같은 회사,
+    온톨로지에 없는 새 회사도 id 가 생긴다 (company_known=false). limit 이 없으면 회사의 실행을 전부."""
+    app = client._transport.app  # type: ignore[attr-defined]
+    app.state.postings = SimpleNamespace(
+        store=FakeProvisional({"prov-fake0001": "(주) 가상 회사", "prov-fake0002": "New  Corp"})
+    )
+    ids = {}
+    for pid in ("posting-fake-001", "prov-fake0001", "prov-fake0002", "posting-fake-003"):
+        resp = await client.post("/runs", data={"posting_id": pid}, files=[("resumes", FAKE_FILE)])
+        assert resp.status_code == 202, resp.text
+        ids[pid] = resp.json()["run_id"]
+        await wait_status(client, ids[pid], "awaiting_approval")
+    app.state.ontology = FakeOntology({"posting-fake-001": "가상회사"}, ["가상회사", "다른회사"])
+
+    rows = {r["posting_id"]: r for r in (await client.get("/runs")).json()}
+    assert len(rows) == 4
+    pick = ("company_id", "company", "company_known")
+    assert [rows[p][k] for p in ("posting-fake-001", "prov-fake0001") for k in pick] == [
+        "가상회사",
+        "가상회사",
+        True,
+    ] * 2  # 임시 공고도 온톨로지 표기로
+    assert [rows["prov-fake0002"][k] for k in pick] == ["newcorp", "New  Corp", False]
+    assert [rows["posting-fake-003"][k] for k in pick] == [None, None, None]  # 회사를 모르는 공고
+
+    async def by(company: str) -> list[str]:
+        return [
+            r["run_id"] for r in (await client.get("/runs", params={"company": company})).json()
+        ]
+
+    same = [ids["prov-fake0001"], ids["posting-fake-001"]]  # 최근 것부터
+    assert await by("가상회사") == same
+    assert await by("㈜가상 회사") == same  # 표기로 줘도 같은 규칙으로 맞춘다
+    assert await by("newcorp") == [ids["prov-fake0002"]]
+    assert await by("다른회사") == []

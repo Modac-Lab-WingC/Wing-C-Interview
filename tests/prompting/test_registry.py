@@ -45,6 +45,26 @@ def test_repo_prompts_all_valid() -> None:
     assert reg.get("extract_claims", 2).ref == "extract_claims@2"
 
 
+def test_task_without_current_is_skipped_but_its_files_are_checked(tmp_path: Path) -> None:
+    """평가 전 새 작업(CURRENT 없음)은 운영 검증에서 건너뛰고 판 파일 형식만 본다 (2026-11-16 사용자 — 새 단계는 CURRENT 가 생길 때만)."""
+    reg = _write(tmp_path, GOOD)
+    (tmp_path / "demo" / "CURRENT").unlink()
+    assert reg.validate_all() == [] and not reg.has_current("demo")
+    (tmp_path / "demo" / "v1.md").write_text(GOOD.replace("{{text}}", ""), encoding="utf-8")
+    with pytest.raises(PromptError, match="빠졌습니다"):
+        PromptRegistry(tmp_path).validate_all()  # 형식이 깨진 판은 CURRENT 가 없어도 기동 실패
+
+
+def test_analysis_request_current_is_v3_by_user_decision() -> None:
+    """draft_analysis_request — v3 는 흘림 기준 미달이지만 사용자 결정 (나)로 CURRENT (2026-11-17, PROMOTIONS.md — 불변식 7 의 사용자 예외).
+    흘림은 명세 승인 화면 표시로 사람이 거른다. 예전 판은 그대로 남는다."""
+    reg = PromptRegistry(REPO_PROMPTS)
+    assert reg.current_version("draft_analysis_request") == 3
+    assert (REPO_PROMPTS / "draft_analysis_request" / "PROMOTIONS.md").is_file()
+    assert reg.get("draft_analysis_request", 1).ref == "draft_analysis_request@1"
+    assert reg.get("draft_analysis_request", 2).ref == "draft_analysis_request@2"
+
+
 def test_good_template_loads(tmp_path: Path) -> None:
     tpl = _write(tmp_path, GOOD).get("demo")
     assert tpl.ref == "demo@1"
