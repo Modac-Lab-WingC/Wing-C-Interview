@@ -1,0 +1,45 @@
+{
+  "interview_id": "int-0a8241c243984ba585eef304f4059c1a",
+  "revision": 18,
+  "task_id": "s1",
+  "task_mode": "diagnostic",
+  "title": "Redis Cluster 마이그레이션 후 랭킹 갱신 조용한 실패",
+  "scenario": "블루스톰 게임즈의 랭킹 갱신 서비스에서, 최근 Redis 단일 인스턴스를 Redis Cluster로 마이그레이션한 이후 일부 플레이어의 랭킹이 매치 승리 후 갱신되지 않는다는 신고가 접수되었습니다. 에러율은 약 5~8%이며 피크 시간대에 집중됩니다. 애플리케이션 로그에는 관련 ERROR가 없으며, DBA와 인프라 팀은 'Redis 응답 시간 정상'이라고 회신한 상태입니다. CS 팀은 '플레이어 랭킹이 안 올라간다'는 문의가 최근 3일간 급증했다고 보고했습니다. 매치 결과 저장 API 자체는 정상 동작 중이며, 랭킹 갱신 단계만 실패하는 것으로 보입니다. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+  "deliverables": [
+    "요청한 자료의 순서와 각 자료를 선택한 이유",
+    "원인 분석 결과와 조치 방안 (근거 자료 포함)",
+    "AI와의 작업 과정에서 채택·기각한 제안과 판단 근거"
+  ],
+  "time_limit_min": 30,
+  "constraints": [
+    "no_pii"
+  ],
+  "max_requests": 2,
+  "materials": [
+    {
+      "artifact_id": "a1",
+      "title": "애플리케이션 WARN 로그"
+    },
+    {
+      "artifact_id": "a2",
+      "title": "Redis Cluster 노드별 키 배치"
+    },
+    {
+      "artifact_id": "a3",
+      "title": "Redis 커넥션 풀 지표"
+    },
+    {
+      "artifact_id": "a4",
+      "title": "인프라 변경 이력"
+    },
+    {
+      "artifact_id": "a5",
+      "title": "네트워크 RTT 시계열"
+    },
+    {
+      "artifact_id": "a6",
+      "title": "RankingService 소스"
+    }
+  ],
+  "code_package_ref": null
+}

@@ -39,6 +39,12 @@ async def posting_exists(repo: OntologyRepository, posting_id: str) -> bool:
     return bool(rows)
 
 
+async def posting_lines(repo: OntologyRepository, posting_id: str) -> list[dict[str, object]]:
+    return await repo.fetch(
+        "SELECT text FROM posting_line WHERE position_id = %s ORDER BY id", (posting_id,)
+    )
+
+
 async def search_positions(
     repo: OntologyRepository, terms: list[SearchTerm], *, pilot_only: bool, limit: int
 ) -> list[dict[str, object]]:

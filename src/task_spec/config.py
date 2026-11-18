@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr
     opencode_api_key: SecretStr
     opencode_base_url: str
+    # 평가팀 전용 명세 API. 값이 없으면 API는 닫힌다.
+    evaluation_service_token: SecretStr | None = None
     # LLM 요청 1건 제한 시간(초). 공통 과제 생성처럼 출력이 긴 호출은 120초를 넘는다 (2026-11-03 운영)
     llm_timeout_seconds: float = Field(default=300.0, gt=0)
 

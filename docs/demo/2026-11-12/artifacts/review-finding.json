@@ -1,0 +1,14 @@
+{
+  "slot_id": "s3",
+  "issue": "RankingBatchService의 this.recalculateTier()는 Spring 트랜잭션 프록시를 우회하지만 자료 a2는 recalculateTier에 대한 TransactionInterceptor 로그를 보여 준다. 해당 자료와 원인 설명이 모순되므로 데모 최종본에서 슬롯을 제외한다.",
+  "before_slots": [
+    "s1",
+    "s2",
+    "s3"
+  ],
+  "after_slots": [
+    "s1",
+    "s2"
+  ],
+  "source_revision": 14
+}

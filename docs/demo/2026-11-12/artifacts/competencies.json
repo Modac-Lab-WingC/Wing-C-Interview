@@ -1,0 +1,202 @@
+{
+  "ontology_version": "v2026-11-06f@60d5031+dirty",
+  "competencies": [
+    {
+      "competency_id": "comp:data.rdbms",
+      "label": "RDBMS 활용 개발",
+      "primary": true,
+      "ncs_units": [
+        {
+          "unit_cl_cd": "2001020205_23v6",
+          "subd_code": "20010202",
+          "name": "데이터 입출력 구현",
+          "level": 5,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 4,
+          "n_criteria": 13,
+          "n_ksa": 48
+        },
+        {
+          "unit_cl_cd": "2001020405_19v4",
+          "subd_code": "20010204",
+          "name": "데이터베이스 구현",
+          "level": 4,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 3,
+          "n_criteria": 10,
+          "n_ksa": 53
+        },
+        {
+          "unit_cl_cd": "2001020413_19v4",
+          "subd_code": "20010204",
+          "name": "SQL활용",
+          "level": 3,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 2,
+          "n_criteria": 7,
+          "n_ksa": 36
+        }
+      ]
+    },
+    {
+      "competency_id": "comp:data.sql",
+      "label": "SQL 작성·데이터 조회",
+      "primary": true,
+      "ncs_units": [
+        {
+          "unit_cl_cd": "2001020413_19v4",
+          "subd_code": "20010204",
+          "name": "SQL활용",
+          "level": 3,
+          "scope": "primary",
+          "rel": "eq",
+          "n_elements": 2,
+          "n_criteria": 7,
+          "n_ksa": 36
+        },
+        {
+          "unit_cl_cd": "2001020414_19v4",
+          "subd_code": "20010204",
+          "name": "SQL응용",
+          "level": 5,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 2,
+          "n_criteria": 6,
+          "n_ksa": 41
+        },
+        {
+          "unit_cl_cd": "2001020415_19v1",
+          "subd_code": "20010204",
+          "name": "SQL작성",
+          "level": 2,
+          "scope": "primary",
+          "rel": "eq",
+          "n_elements": 2,
+          "n_criteria": 6,
+          "n_ksa": 34
+        }
+      ]
+    },
+    {
+      "competency_id": "comp:infra.incident",
+      "label": "장애 대응·원인 분석 (트러블슈팅)",
+      "primary": true,
+      "ncs_units": [
+        {
+          "unit_cl_cd": "2001030304_25v5",
+          "subd_code": "20010303",
+          "name": "시스템 장애 대응",
+          "level": 4,
+          "scope": "primary",
+          "rel": "eq",
+          "n_elements": 3,
+          "n_criteria": 14,
+          "n_ksa": 46
+        }
+      ]
+    },
+    {
+      "competency_id": "comp:sw.java",
+      "label": "Java 프로그래밍",
+      "primary": true,
+      "ncs_units": [
+        {
+          "unit_cl_cd": "2001020230_23v5",
+          "subd_code": "20010202",
+          "name": "프로그래밍 언어 응용",
+          "level": 3,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 2,
+          "n_criteria": 6,
+          "n_ksa": 24
+        },
+        {
+          "unit_cl_cd": "2001020231_23v5",
+          "subd_code": "20010202",
+          "name": "프로그래밍 언어 활용",
+          "level": 2,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 3,
+          "n_criteria": 9,
+          "n_ksa": 36
+        }
+      ]
+    },
+    {
+      "competency_id": "comp:sw.messaging",
+      "label": "메시지 브로커 기반 비동기 처리",
+      "primary": true,
+      "ncs_units": [
+        {
+          "unit_cl_cd": "2001020206_23v6",
+          "subd_code": "20010202",
+          "name": "통합 구현",
+          "level": 5,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 3,
+          "n_criteria": 11,
+          "n_ksa": 35
+        }
+      ]
+    },
+    {
+      "competency_id": "comp:sw.rest_api",
+      "label": "REST API 설계·개발",
+      "primary": true,
+      "ncs_units": [
+        {
+          "unit_cl_cd": "2001020212_23v6",
+          "subd_code": "20010202",
+          "name": "인터페이스 구현",
+          "level": 5,
+          "scope": "primary",
+          "rel": "covers",
+          "n_elements": 3,
+          "n_criteria": 10,
+          "n_ksa": 48
+        },
+        {
+          "unit_cl_cd": "2001020218_23v6",
+          "subd_code": "20010202",
+          "name": "인터페이스 설계",
+          "level": 6,
+          "scope": "primary",
+          "rel": "covers",
+          "n_elements": 3,
+          "n_criteria": 10,
+          "n_ksa": 33
+        }
+      ]
+    },
+    {
+      "competency_id": "comp:sw.spring",
+      "label": "Spring 기반 백엔드 개발",
+      "primary": true,
+      "ncs_units": [
+        {
+          "unit_cl_cd": "2001020211_23v6",
+          "subd_code": "20010202",
+          "name": "서버프로그램 구현",
+          "level": 5,
+          "scope": "primary",
+          "rel": "part",
+          "n_elements": 4,
+          "n_criteria": 13,
+          "n_ksa": 69
+        }
+      ]
+    }
+  ],
+  "suggested_ids": [
+    "comp:data.rdbms",
+    "comp:data.sql",
+    "comp:infra.incident"
+  ]
+}

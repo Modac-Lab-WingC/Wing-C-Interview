@@ -34,6 +34,10 @@ class DraftTaskInputV2(DraftTaskInput):
     incident: str  # 사례 블록 (없으면 "(없음)")
 
 
+class DraftInterviewTaskInput(DraftTaskInputV2):
+    team_context: str = Field(min_length=1)
+
+
 class DraftTaskOutput(Schema):
     title: str = Field(min_length=1, max_length=120)
     scenario: str = Field(min_length=1, max_length=3000)

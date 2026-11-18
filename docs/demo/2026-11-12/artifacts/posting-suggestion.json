@@ -1,0 +1,126 @@
+{
+  "interview_id": "int-0a8241c243984ba585eef304f4059c1a",
+  "revision": 5,
+  "spec": null,
+  "brief": [
+    "가상 길드전 점수 집계 서비스를 안정적으로 운영할 백엔드 엔지니어를 채용합니다. 시즌 전환과 이벤트 급증 때 API 품질과 장애 대응 역량을 검증하고 싶습니다.",
+    "Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다. MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다.",
+    "필수: Java와 Spring Boot로 REST API를 개발한 경험, MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험. 우대: Kafka 이벤트 처리 및 운영 경험. 경력 연수·학력 제한은 정하지 않았습니다."
+  ],
+  "stage": "posting_review",
+  "title": "게임 플랫폼 백엔드 엔지니어",
+  "company": "루멘게임즈(데모)",
+  "jd_text": "## 팀 소개\n- 루멘게임즈(데모)는 가상 길드전 점수 집계 서비스를 운영합니다. 시즌 전환과 이벤트 급증 시에도 API 품질과 장애 대응 역량을 유지할 백엔드 엔지니어를 채용합니다.\n\n## 담당업무\n- Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다.\n- MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다.\n\n## 자격요건\n- Java와 Spring Boot로 REST API를 개발한 경험\n- MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험\n\n## 우대사항\n- Kafka 이벤트 처리 및 운영 경험",
+  "project": {
+    "overview": "",
+    "data_model": "",
+    "known_problem": "",
+    "functional_spec": ""
+  },
+  "messages": [
+    {
+      "role": "assistant",
+      "text": "이 역할을 채용하는 목적과 입사 후 해결할 문제를 알려주세요."
+    },
+    {
+      "role": "user",
+      "text": "가상 길드전 점수 집계 서비스를 안정적으로 운영할 백엔드 엔지니어를 채용합니다. 시즌 전환과 이벤트 급증 때 API 품질과 장애 대응 역량을 검증하고 싶습니다."
+    },
+    {
+      "role": "assistant",
+      "text": "담당할 업무와 책임 범위를 구체적으로 알려주세요."
+    },
+    {
+      "role": "user",
+      "text": "Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다. MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다."
+    },
+    {
+      "role": "assistant",
+      "text": "필수 조건과 우대 조건의 근거를 구분해 알려주세요. 미확정 조건은 미정이라고 답해도 됩니다."
+    },
+    {
+      "role": "user",
+      "text": "필수: Java와 Spring Boot로 REST API를 개발한 경험, MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험. 우대: Kafka 이벤트 처리 및 운영 경험. 경력 연수·학력 제한은 정하지 않았습니다."
+    },
+    {
+      "role": "assistant",
+      "text": "공고 초안을 만들었습니다. 사실과 필수·우대 조건을 확인하고 문안을 확정해 주세요."
+    }
+  ],
+  "posting_id": null,
+  "suggestion": {
+    "lines": [
+      {
+        "text": "루멘게임즈(데모)는 가상 길드전 점수 집계 서비스를 운영합니다. 시즌 전환과 이벤트 급증 시에도 API 품질과 장애 대응 역량을 유지할 백엔드 엔지니어를 채용합니다.",
+        "section": "other"
+      },
+      {
+        "text": "Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다.",
+        "section": "duties"
+      },
+      {
+        "text": "MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다.",
+        "section": "duties"
+      },
+      {
+        "text": "Java와 Spring Boot로 REST API를 개발한 경험",
+        "section": "required"
+      },
+      {
+        "text": "MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험",
+        "section": "required"
+      },
+      {
+        "text": "Kafka 이벤트 처리 및 운영 경험",
+        "section": "preferred"
+      }
+    ],
+    "llm_used": true,
+    "suggestion_id": "sug-f7ef3edd9841",
+    "segment_method": "rules",
+    "sub_candidates": [
+      {
+        "id": "sw.backend",
+        "label": "백엔드·풀스택",
+        "score": 1.029,
+        "reasons": [
+          "직무명이 smilegate_2026#001 와 유사(0.46)",
+          "역량 문장 4개가 이 직군 범위",
+          "LLM 추천: 공고에서 Java·Spring Boot 기반 REST API 개발과 Kafka 이벤트 처리, MySQL 운영을 담당하는 백엔드 엔지니어 역할을 명시하며, 회사명이 루멘게임즈이고 게임 플랫폼 관련 서비스임을 통해 게임 업종으로 판단됨."
+        ]
+      },
+      {
+        "id": "data.analytics",
+        "label": "분석·사이언스",
+        "score": 0.791,
+        "reasons": [
+          "역량 문장 4개가 이 직군 범위",
+          "LLM 추천"
+        ]
+      },
+      {
+        "id": "infra.system",
+        "label": "서버·시스템",
+        "score": 0.782,
+        "reasons": [
+          "역량 문장 4개가 이 직군 범위",
+          "LLM 추천"
+        ]
+      }
+    ],
+    "industry_candidates": [
+      {
+        "id": "ind.game",
+        "label": "게임",
+        "score": 0.6,
+        "reasons": [
+          "LLM 추천"
+        ]
+      }
+    ]
+  },
+  "jd_warnings": [],
+  "review_note": null,
+  "competency_ids": [],
+  "result_rubrics_confirmed": false
+}

@@ -17,6 +17,9 @@ async def test_ui_serves_only_listed_files(make_client: AppFactory) -> None:
     assert js.status_code == 200 and "javascript" in js.headers["content-type"]
     assert "/postings/suggest" in js.text and "/approve" in js.text
     assert (await client.get("/ui/app.css")).status_code == 200
+    interview = await client.get("/ui/interviews.html")
+    assert interview.status_code == 200 and "채용담당자 인터뷰" in interview.text
+    assert (await client.get("/ui/interviews.js")).status_code == 200
     for bad in ("/ui/../config.py", "/ui/%2e%2e%2fconfig.py", "/ui/routers.py", "/ui/static"):
         r = await client.get(bad)
         assert r.status_code == 404, bad
@@ -24,7 +27,7 @@ async def test_ui_serves_only_listed_files(make_client: AppFactory) -> None:
 
 async def test_ui_disabled_returns_404(make_client: AppFactory) -> None:
     client = await make_client(ui_enabled=False)
-    for path in ("/", "/ui", "/ui/", "/ui/app.js"):
+    for path in ("/", "/ui", "/ui/", "/ui/app.js", "/ui/interviews.html"):
         r = await client.get(path)
         assert r.status_code == 404, path
         assert r.json()["error"]["code"] == "not_found"

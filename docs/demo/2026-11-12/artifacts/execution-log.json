@@ -1,0 +1,224 @@
+{
+  "date_kst": "2026-11-12",
+  "interview_id": "int-0a8241c243984ba585eef304f4059c1a",
+  "final_approved_revision": 18,
+  "events": [
+    {
+      "step": "01_start",
+      "action": "인터뷰 생성",
+      "http_status": 201,
+      "elapsed_seconds": 0.02,
+      "revision": 1
+    },
+    {
+      "step": "02_message1",
+      "action": "채용 목적 답변",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": 2
+    },
+    {
+      "step": "02_message2",
+      "action": "담당 업무 답변",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": 3
+    },
+    {
+      "step": "02_message3",
+      "action": "자격 요건 답변 및 JD LLM 생성",
+      "http_status": 200,
+      "elapsed_seconds": 12.25,
+      "revision": 4
+    },
+    {
+      "step": "03_jd_confirm",
+      "action": "JD 확인 및 직군 LLM 추천",
+      "http_status": 200,
+      "elapsed_seconds": 3.26,
+      "revision": 5
+    },
+    {
+      "step": "04_posting_confirm",
+      "action": "공고 등록",
+      "http_status": 200,
+      "elapsed_seconds": 0.03,
+      "revision": 6
+    },
+    {
+      "step": "05_project_confirm",
+      "action": "프로젝트 태그 확인",
+      "http_status": 200,
+      "elapsed_seconds": 0.02,
+      "revision": 7
+    },
+    {
+      "step": "06_competency_preview",
+      "action": "온톨로지 역량 조회",
+      "http_status": 200,
+      "elapsed_seconds": 0.04,
+      "revision": null
+    },
+    {
+      "step": "07_competencies_confirm",
+      "action": "역량 3개 선택",
+      "http_status": 200,
+      "elapsed_seconds": 0.07,
+      "revision": 8
+    },
+    {
+      "step": "08_generate",
+      "action": "과제·확장 슬롯·루브릭 LLM 생성",
+      "http_status": 200,
+      "elapsed_seconds": 486.66,
+      "revision": 9
+    },
+    {
+      "step": "09_revise_common",
+      "action": "공통 과제 수정 및 루브릭 LLM 재생성",
+      "http_status": 200,
+      "elapsed_seconds": 103.92,
+      "revision": 10
+    },
+    {
+      "step": "10_revise_flag_sync",
+      "action": "검토 플래그 수정 확인 1",
+      "http_status": 200,
+      "elapsed_seconds": 77.07,
+      "revision": 11
+    },
+    {
+      "step": "11_revise_flag_sync_final",
+      "action": "검토 플래그 수정 확인 2",
+      "http_status": 200,
+      "elapsed_seconds": 88.31,
+      "revision": 12
+    },
+    {
+      "step": "12_approve_blocked_answers",
+      "action": "답 미확정 승인 거부",
+      "http_status": 422,
+      "elapsed_seconds": 0.02,
+      "revision": null
+    },
+    {
+      "step": "13_targeted_answer",
+      "action": "짚은 질문 답 확인",
+      "http_status": 200,
+      "elapsed_seconds": 0.04,
+      "revision": 13
+    },
+    {
+      "step": "14_approve_blocked_rubric",
+      "action": "루브릭 미확정 승인 거부",
+      "http_status": 422,
+      "elapsed_seconds": 0.01,
+      "revision": null
+    },
+    {
+      "step": "15_rubric_confirm",
+      "action": "루브릭 확인",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": 14
+    },
+    {
+      "step": "16_approve",
+      "action": "첫 판본 14 승인",
+      "http_status": 200,
+      "elapsed_seconds": 0.32,
+      "revision": 14
+    },
+    {
+      "step": "26_revise_drop_slot",
+      "action": "s3 제외 및 루브릭 LLM 재생성",
+      "http_status": 200,
+      "elapsed_seconds": 73.94,
+      "revision": 16
+    },
+    {
+      "step": "28_approve_blocked_final",
+      "action": "재확인 전 승인 거부",
+      "http_status": 422,
+      "elapsed_seconds": 0.04,
+      "revision": null
+    },
+    {
+      "step": "29_targeted_answer_final",
+      "action": "최종 짚은 질문 답 확인",
+      "http_status": 200,
+      "elapsed_seconds": 0.06,
+      "revision": 17
+    },
+    {
+      "step": "30_rubric_confirm_final",
+      "action": "최종 루브릭 확인",
+      "http_status": 200,
+      "elapsed_seconds": 0.03,
+      "revision": 18
+    },
+    {
+      "step": "31_approve_final",
+      "action": "판본 18 승인",
+      "http_status": 200,
+      "elapsed_seconds": 0.07,
+      "revision": 18
+    },
+    {
+      "step": "33_evaluation_list_final",
+      "action": "평가팀 승인 목록 조회",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": null
+    },
+    {
+      "step": "34_evaluation_full_final",
+      "action": "평가팀 전체 명세 조회",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": 18
+    },
+    {
+      "step": "35_evaluation_candidate_final",
+      "action": "지원자용 문제 조회",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": 18
+    },
+    {
+      "step": "36_evaluation_material_final",
+      "action": "자료 a1 조회",
+      "http_status": 200,
+      "elapsed_seconds": 0.03,
+      "revision": 18
+    },
+    {
+      "step": "37_evaluation_report_final",
+      "action": "리포트 정보 조회",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": 18
+    },
+    {
+      "step": "38_evaluation_slot_final",
+      "action": "확장 슬롯 s1 조회",
+      "http_status": 200,
+      "elapsed_seconds": 0.01,
+      "revision": 18
+    },
+    {
+      "step": "39_unauthorized_final",
+      "action": "인증 없는 요청 거부",
+      "http_status": 401,
+      "elapsed_seconds": 0.0,
+      "revision": null
+    },
+    {
+      "step": "40_missing_revision_final",
+      "action": "미승인 판본 조회 거부",
+      "http_status": 404,
+      "elapsed_seconds": 0.01,
+      "revision": null
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "interview_id": "int-0a8241c243984ba585eef304f4059c1a",
+  "revision": 18,
+  "task_id": "int-0a8241c243984ba585eef304f4059c1a-common-8",
+  "artifact_id": "a1",
+  "title": "HikariCP 풀 상태 로그",
+  "content": "[2024-03-15 21:02:33.142] [HikariPool-1 housekeeper] INFO  c.z.h.p.HikariPool - HikariPool-1 - Pool stats (total=12, active=12, idle=0, waiting=187)\n[2024-03-15 21:03:01.203] [HikariPool-1 housekeeper] INFO  c.z.h.p.HikariPool - HikariPool-1 - Pool stats (total=12, active=12, idle=0, waiting=192)\n[2024-03-15 21:04:15.871] [http-nio-8080-exec-44] WARN  c.z.h.p.ProxyConnection - HikariPool-1 - Timed out while borrowing a connection after 28000ms.\n[2024-03-15 21:04:15.872] [http-nio-8080-exec-44] ERROR o.s.t.i.TransactionAspectSupport - Application exception overridden by rollback exception\n[2024-03-15 21:05:44.012] [HikariPool-1 housekeeper] INFO  c.z.h.p.HikariPool - HikariPool-1 - Pool stats (total=12, active=12, idle=0, waiting=195)\n[2024-03-15 21:06:02.337] [http-nio-8080-exec-112] WARN  c.z.h.p.ProxyConnection - HikariPool-1 - Timed out while borrowing a connection after 28000ms."
+}

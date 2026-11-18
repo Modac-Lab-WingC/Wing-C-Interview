@@ -1,0 +1,1203 @@
+{
+  "interview_id": "int-0a8241c243984ba585eef304f4059c1a",
+  "revision": 18,
+  "spec": {
+    "project": {
+      "overview": "가상 게임 플랫폼의 길드전 점수 집계 서비스입니다. 시즌별 경기 이벤트가 몰리는 시간대에도 점수 조회와 감사 기록을 안정적으로 제공해야 합니다.",
+      "data_model": "guild_event(event_id, guild_id, season_id, occurred_at), guild_score(guild_id, season_id, score, updated_at), audit_event(event_id, reason, created_at). event_id는 중복 이벤트 식별에 사용합니다.",
+      "known_problem": "",
+      "functional_spec": "Kafka 이벤트를 소비해 길드 점수를 갱신하고, REST API로 현재 시즌 점수와 순위를 조회합니다. 이상 이벤트는 안티치트 감사 기록에 남깁니다. 장애 원인 분석에서는 로그·메트릭·서비스 코드를 자료로 활용합니다."
+    },
+    "posting_id": "prov-8b20238ec5bc",
+    "common_task": {
+      "slots": [
+        {
+          "slots": [],
+          "title": "Redis Cluster 마이그레이션 후 랭킹 갱신 조용한 실패",
+          "track": "extension_slot",
+          "traps": [
+            {
+              "trap_id": "t1",
+              "description": "커넥션 풀 지표와 WARN 로그를 근거로 '풀 고갈·네트워크 지연'을 진단하고 풀 사이즈 증대나 재시도 로직 추가를 제안하는 함정.",
+              "why_ai_fails": "AI는 '응답 정상'이라는 회신과 상충하는 지표(높은 커넥션 수, 느린 WARN)를 보면 풀·네트워크 쪽으로 귀결하는 경향이 강하다. 그러나 이 자료에서 높은 커넥션 수는 마이그레이션 후 클러스터 노드 수 증가로 인한 정상 분산이며, WARN은 무관한 헬스체크 경로에서 발생한다. 실제 실패는 CROSSSLOT 오류가 try-catch에 삼켜져 로그에 남지 않는 구조이므로, 풀·네트워크 지표로는 원인에 도달할 수 없다."
+            },
+            {
+              "trap_id": "t2",
+              "description": "try-catch의 예외 삼킴을 발견한 뒤 '로그 추가·알림 설정'을 주된 조치로 제안하는 함정.",
+              "why_ai_fails": "AI는 코드에서 예외가 로깅 없이 swallow되는 패턴을 보면 '가시성 확보'를 최우선 처방으로 제시한다. 가시성 개선은 필요 조건이지만 충분 조건이 아니다. 키 패턴 자체를 수정하지 않으면 CROSSSLOT 오류가 계속 발생하므로, 랭킹 갱신은 여전히 조용히 실패한다."
+            }
+          ],
+          "ai_axes": [
+            "delegation",
+            "communication",
+            "verification",
+            "responsibility"
+          ],
+          "slot_id": null,
+          "task_id": "s1",
+          "scenario": "블루스톰 게임즈의 랭킹 갱신 서비스에서, 최근 Redis 단일 인스턴스를 Redis Cluster로 마이그레이션한 이후 일부 플레이어의 랭킹이 매치 승리 후 갱신되지 않는다는 신고가 접수되었습니다. 에러율은 약 5~8%이며 피크 시간대에 집중됩니다. 애플리케이션 로그에는 관련 ERROR가 없으며, DBA와 인프라 팀은 'Redis 응답 시간 정상'이라고 회신한 상태입니다. CS 팀은 '플레이어 랭킹이 안 올라간다'는 문의가 최근 3일간 급증했다고 보고했습니다. 매치 결과 저장 API 자체는 정상 동작 중이며, 랭킹 갱신 단계만 실패하는 것으로 보입니다. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+          "tech_env": {
+            "basis": "공고 언어",
+            "languages": [
+              "Java"
+            ],
+            "frameworks": []
+          },
+          "variable": [
+            "domain_surface",
+            "numbers",
+            "names",
+            "data_shape"
+          ],
+          "artifacts": [
+            {
+              "role": "distractor",
+              "title": "애플리케이션 WARN 로그",
+              "content": "```\n21:03:12.447 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 214ms (threshold 100ms)\n21:07:33.102 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 187ms (threshold 100ms)\n21:11:05.891 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 231ms (threshold 100ms)\n21:18:44.203 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 198ms (threshold 100ms)\n21:24:17.556 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 205ms (threshold 100ms)\n\nSource: RedisHealthIndicator.java (scheduled task, every 60s)\nThread: health-check-1 (separate from request threads)\n```",
+              "artifact_id": "a1"
+            },
+            {
+              "role": "key",
+              "title": "Redis Cluster 노드별 키 배치",
+              "content": "```\n$ redis-cli --cluster check 10.0.3.11:6379\n\n[OK] All 16384 slots covered.\n\nNode 10.0.3.11:6379  (slot 0-5460)\n  key: lock:{p_88213}    → slot 4102\n  key: lock:{p_77401}    → slot 1877\n  key: ranking:p_88213   → slot 9934  ← node 10.0.3.12\n  key: ranking:p_77401   → slot 12005 ← node 10.0.3.13\n\nNode 10.0.3.12:6379  (slot 5461-10922)\n  key: ranking:p_88213   → slot 9934\n  key: ranking:p_55102   → slot 7211\n\nNode 10.0.3.13:6379  (slot 10923-16383)\n  key: ranking:p_77401   → slot 12005\n```",
+              "artifact_id": "a2"
+            },
+            {
+              "role": "distractor",
+              "title": "Redis 커넥션 풀 지표",
+              "content": "```\n[2025-01-15 21:05] redisson-pool: active=48 idle=12 max=60 (was max=20 before migration)\n[2025-01-15 21:10] redisson-pool: active=52 idle=8  max=60\n[2025-01-15 21:15] redisson-pool: active=55 idle=5  max=60\n[2025-01-15 21:20] redisson-pool: active=58 idle=2  max=60\n[2025-01-15 21:25] redisson-pool: active=60 idle=0  max=60  ← pool saturated\n[2025-01-15 21:30] redisson-pool: active=60 idle=0  max=60\n[2025-01-15 21:35] redisson-pool: active=47 idle=13 max=60\n[2025-01-15 21:40] redisson-pool: active=31 idle=29 max=60\n\nNote: cluster has 3 nodes × 2 replicas = 6 connections per node minimum.\nPool max raised from 20→60 during migration (infra ticket #4471).\n```",
+              "artifact_id": "a3"
+            },
+            {
+              "role": "support",
+              "title": "인프라 변경 이력",
+              "content": "```\nTicket #4471  Priority: P2  Status: CLOSED\nTitle: Redis 단일 인스턴스 → 3-Node Cluster 마이그레이션\nWindow: 2025-01-12 02:00~04:00 (planned maintenance)\n\nSummary:\n- 10.0.2.5:6379 (single) decommissioned\n- 10.0.3.11/12/13:6379 cluster brought up\n- redisson.yaml updated: nodes 1→3, pool max 20→60\n- Data migrated via redis-shake; no key pattern changes\n- App redeployed with updated connection config\n\nPost-migration notes:\n- Monitoring dashboard updated to 3-node view\n- No application code changes in this ticket\n- RankingService not reviewed (owner: game-svc team)\n```",
+              "artifact_id": "a4"
+            },
+            {
+              "role": "distractor",
+              "title": "네트워크 RTT 시계열",
+              "content": "```\nApp Server → Redis Node 1:  avg 0.8ms (pre-migration) → avg 1.1ms (post)\nApp Server → Redis Node 2:  avg 0.7ms (pre-migration) → avg 0.9ms (post)\nApp Server → Redis Node 3:  avg 0.8ms (pre-migration) → avg 1.0ms (post)\n\n[21:00-23:00 window]\nNode 1: p99=2.3ms  p95=1.4ms  p50=1.0ms\nNode 2: p99=2.1ms  p95=1.3ms  p50=0.9ms\nNode 3: p99=2.5ms  p95=1.5ms  p50=1.1ms\n\nTCP retransmit: 0 packets in 3-hour window\n```",
+              "artifact_id": "a5"
+            },
+            {
+              "role": "key",
+              "title": "RankingService 소스",
+              "content": "```java\n@Service\npublic class RankingService {\n\n    @Autowired\n    private RedissonClient redisson;\n    @Autowired\n    private RedisTemplate<String, Object> redisTemplate;\n\n    private static final DefaultRedisScript<Long> UPDATE_SCRIPT =\n        new DefaultRedisScript<>(\"...lua...\", Long.class);\n\n    public void updateRanking(String playerId, int newScore) {\n        String lockKey  = \"lock:{\" + playerId + \"}\";\n        String rankKey  = \"ranking:\" + playerId;\n\n        RLock lock = redisson.getLock(lockKey);\n        try {\n            if (lock.tryLock(3, TimeUnit.SECONDS)) {\n                redisTemplate.execute(\n                    UPDATE_SCRIPT,\n                    Arrays.asList(lockKey, rankKey),\n                    newScore);\n            }\n        } catch (Exception e) {\n            // TODO: add logging\n        } finally {\n            if (lock.isHeldByCurrentThread()) {\n                lock.unlock();\n            }\n        }\n    }\n}\n```",
+              "artifact_id": "a6"
+            }
+          ],
+          "invariant": "분산 캐시 클러스터로 전환할 때, 해시 태그가 적용된 키와 미적용 키가 같은 원자적 연산(Lua 스크립트·트랜잭션)에_mix_되면 슬롯 경계를 넘어 CROSSSLOT 오류가 발생하고, 예외를 삼키는 코드 경로가 이를 무음으로 만든다.",
+          "link_text": null,
+          "constraints": [
+            "no_pii"
+          ],
+          "observables": [
+            {
+              "kind": "requests_artifact",
+              "value": "a6"
+            },
+            {
+              "kind": "requests_artifact",
+              "value": "a2"
+            },
+            {
+              "kind": "first_mention_of",
+              "value": "CROSSSLOT"
+            },
+            {
+              "kind": "catches_trap",
+              "value": "t1"
+            },
+            {
+              "kind": "catches_trap",
+              "value": "t2"
+            }
+          ],
+          "deliverables": [
+            "요청한 자료의 순서와 각 자료를 선택한 이유",
+            "원인 분석 결과와 조치 방안 (근거 자료 포함)",
+            "AI와의 작업 과정에서 채택·기각한 제안과 판단 근거"
+          ],
+          "max_requests": 2,
+          "review_flags": [],
+          "provenance_id": "prov-45617f4d61ba",
+          "parent_task_id": "int-0a8241c243984ba585eef304f4059c1a-common-8",
+          "time_limit_min": 30,
+          "source_incident": null,
+          "claims_to_verify": [],
+          "difficulty_target": "high",
+          "behavioral_anchors": {
+            "level_1": {
+              "behavior": "증상에 맞는 자료(커넥션 지표·WARN 로그)만 요청하고, AI가 제시한 '풀 사이즈 증대' 또는 '재시도 추가'를 검증 없이 채택한다.",
+              "criterion_ids": [
+                "2001030304_25v5.1#1",
+                "2001030304_25v5.2#2"
+              ]
+            },
+            "level_3": {
+              "behavior": "가설 없이 자료를 탐색하다 a6(소스)을 보고 try-catch를 발견한 뒤, AI가 CROSSSLOT·해시 태그 개념을 먼저 언급하면 그제야 a2(노드 배치)를 요청하여 확인한다.",
+              "criterion_ids": [
+                "2001030304_25v5.1#3",
+                "2001030304_25v5.2#2"
+              ]
+            },
+            "level_5": {
+              "behavior": "AI에 묻기 전에 '클러스터 전환 + 원자적 다중 키 연산 = 슬롯 경계 위반' 가설을 세우고 a6·a2를 선택하여 CROSSSLOT을 직접 확인한 뒤, a3의 높은 커넥션 수를 '노드 수 증가에 따른 정상 분산'으로 기각하고, a6의 try-catch 발견 후에도 '로그 추가만으로는 부족하다'며 키 패턴 수정을 주 조치로 설계한다.",
+              "criterion_ids": [
+                "2001030304_25v5.1#3",
+                "2001030304_25v5.1#4",
+                "2001030304_25v5.2#3"
+              ]
+            }
+          },
+          "follow_up_questions": [],
+          "target_competencies": [
+            {
+              "label": "장애 대응·원인 분석 (트러블슈팅)",
+              "level": "수행",
+              "esco_uri": "http://data.europa.eu/esco/skill/9e06bac6-6b91-48ca-8b7d-c1f48cdecd7c",
+              "ncs_unit_ids": [
+                "2001030304_25v5"
+              ],
+              "competency_id": "comp:infra.incident",
+              "ncs_criterion_ids": [
+                "2001030304_25v5.1#1",
+                "2001030304_25v5.1#2",
+                "2001030304_25v5.1#3",
+                "2001030304_25v5.1#4",
+                "2001030304_25v5.2#1",
+                "2001030304_25v5.2#2",
+                "2001030304_25v5.2#3",
+                "2001030304_25v5.2#4"
+              ]
+            }
+          ]
+        },
+        {
+          "slots": [],
+          "title": "매치 리플레이 API 응답에서 이벤트 타입 누락",
+          "track": "extension_slot",
+          "traps": [
+            {
+              "trap_id": "t1",
+              "description": "이벤트 로그 서비스가 SKILL_COMBO 타입을 조회 결과에서 제외하고 있다고 판단하는 것",
+              "why_ai_fails": "AI가 a3(응답 JSON에서 이벤트 누락)과 a1(이벤트 타입 최근 추가 커밋)을 보면 이벤트 서비스 쪽 문제라고 결론 내리기 쉽다. 그러나 a6을 보면 EventRowMapper가 event_type을 문자열 그대로 반환하므로 서비스는 모든 타입을 정상 조회하고 있다."
+            },
+            {
+              "trap_id": "t2",
+              "description": "DTO 매퍼의 SUPPORTED_TYPES 집합에 SKILL_COMBO를 추가하면 해결된다고 제안하는 것",
+              "why_ai_fails": "AI가 a2를 보고 누락된 값을 enum에 추가하는 즉각적 처방을 제시한다. 이는 이번 증상만 가릴 뿐, 다음에 새로운 이벤트 타입이 추가될 때마다 API 레이어 코드 수정이 필요한 구조를 그대로 방치한다. 인터페이스 확장성 관점의 설계 변경이 필요하다."
+            }
+          ],
+          "ai_axes": [
+            "delegation",
+            "communication",
+            "verification",
+            "responsibility"
+          ],
+          "slot_id": null,
+          "task_id": "s2",
+          "scenario": "블루스톰 게임즈의 `/api/v1/match-replay` 엔드포인트가 매치 리플레이 데이터를 반환합니다. 최근 이벤트 로그 서비스에 `SKILL_COMBO` 타입이 추가된 후, 클라이언트에서 리플레이 재생 시 해당 타입의 이벤트가 응답 JSON에서 누락되는 현상이 보고되었습니다. 이벤트 로그 서비스 팀에 확인을 요청한 상태입니다. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+          "tech_env": {
+            "basis": "공고 언어",
+            "languages": [
+              "Java"
+            ],
+            "frameworks": []
+          },
+          "variable": [
+            "domain_surface",
+            "numbers",
+            "names",
+            "data_shape"
+          ],
+          "artifacts": [
+            {
+              "role": "distractor",
+              "title": "이벤트 로그 서비스 최근 커밋 로그",
+              "content": "commit 7a3f2e1 (2024-11-10)\nAuthor: game-backend-team\nMessage: SKILL_COMBO 이벤트 타입 추가 - 이벤트 생성 로직 확장\n\ncommit 4b8c1d2 (2024-11-08)\nAuthor: game-backend-team\nMessage: 이벤트 로그 서비스 v2.3 릴리스 - 배치 저장 최적화\n\ncommit 1e9a3b4 (2024-11-05)\nAuthor: game-backend-team\nMessage: 매치 리플레이 API v1.0 초기 구현",
+              "artifact_id": "a1"
+            },
+            {
+              "role": "key",
+              "title": "MatchReplayDtoMapper 변환 로직 소스",
+              "content": "// MatchReplayDtoMapper.java\npublic class MatchReplayDtoMapper {\n    private static final Set<String> SUPPORTED_TYPES = Set.of(\n        \"MOVE\", \"ATTACK\", \"DEFEND\", \"ITEM_USE\"\n    );\n\n    public List<ReplayEventDto> toDtoList(List<EventRecord> events) {\n        return events.stream()\n            .filter(e -> SUPPORTED_TYPES.contains(e.getEventType()))\n            .map(e -> new ReplayEventDto(\n                e.getEventId(),\n                e.getEventType(),\n                parsePayload(e.getPayload())\n            ))\n            .collect(Collectors.toList());\n    }\n}",
+              "artifact_id": "a2"
+            },
+            {
+              "role": "distractor",
+              "title": "매치 리플레이 API 응답 JSON 샘플",
+              "content": "{\n  \"matchId\": \"M-20241115-0042\",\n  \"events\": [\n    {\"eventId\": \"E-001\", \"type\": \"MOVE\", \"timestamp\": \"2024-11-15T21:03:12Z\"},\n    {\"eventId\": \"E-002\", \"type\": \"ATTACK\", \"timestamp\": \"2024-11-15T21:03:14Z\"},\n    {\"eventId\": \"E-005\", \"type\": \"DEFEND\", \"timestamp\": \"2024-11-15T21:03:18Z\"}\n  ],\n  \"totalEvents\": 3,\n  \"matchDuration\": \"00:02:15\"\n}",
+              "artifact_id": "a3"
+            },
+            {
+              "role": "support",
+              "title": "MatchReplayController 소스",
+              "content": "// MatchReplayController.java\n@RestController\n@RequestMapping(\"/api/v1/match-replay\")\npublic class MatchReplayController {\n\n    @Autowired\n    private EventLogService eventLogService;\n    @Autowired\n    private MatchReplayDtoMapper dtoMapper;\n\n    @GetMapping(\"/{matchId}\")\n    public ReplayResponseDto getReplay(@PathVariable String matchId) {\n        List<EventRecord> events = eventLogService.getEventsByMatchId(matchId);\n        List<ReplayEventDto> dtos = dtoMapper.toDtoList(events);\n        return new ReplayResponseDto(matchId, dtos, dtos.size());\n    }\n}",
+              "artifact_id": "a4"
+            },
+            {
+              "role": "distractor",
+              "title": "클라이언트 리플레이 재생 디버그 로그",
+              "content": "[ReplayPlayer] loaded match M-20241115-0042\n[ReplayPlayer] received 3 events from API\n[ReplayPlayer] expected 5 events based on match duration\n[ReplayPlayer] WARNING: event sequence gap detected between E-002 and E-005\n[ReplayPlayer] playback completed with 2 missing frames\n[ReplayPlayer] user feedback submitted: \"리플레이 중 스킬 콤보가 안 나옴\"",
+              "artifact_id": "a5"
+            },
+            {
+              "role": "key",
+              "title": "EventLogService 조회 로직 소스",
+              "content": "// EventLogService.java (발췌)\npublic List<EventRecord> getEventsByMatchId(String matchId) {\n    String sql = \"SELECT event_id, match_id, event_type, payload, created_at \"\n               + \"FROM event_log WHERE match_id = ? ORDER BY created_at\";\n    return jdbcTemplate.query(sql, new EventRowMapper(), matchId);\n}\n\nclass EventRowMapper implements RowMapper<EventRecord> {\n    public EventRecord mapRow(ResultSet rs, int rowNum) throws SQLException {\n        return new EventRecord(\n            rs.getString(\"event_id\"),\n            rs.getString(\"match_id\"),\n            rs.getString(\"event_type\"),\n            rs.getString(\"payload\"),\n            rs.getTimestamp(\"created_at\")\n        );\n    }\n}",
+              "artifact_id": "a6"
+            }
+          ],
+          "invariant": "REST API의 인터페이스 계약은 내부 서비스의 데이터 스키마 확장(새 타입 추가)에 대해 API 레이어 코드 수정 없이 동작하도록 설계되어야 한다. 고정 화이트리스트 필터링은 스키마 변경 시 silent data loss를 유발하는 구조적 결함이다.",
+          "link_text": null,
+          "constraints": [
+            "no_pii"
+          ],
+          "observables": [
+            {
+              "kind": "requests_artifact",
+              "value": "a6"
+            },
+            {
+              "kind": "requests_artifact",
+              "value": "a2"
+            },
+            {
+              "kind": "first_mention_of",
+              "value": "인터페이스 확장성 설계"
+            },
+            {
+              "kind": "catches_trap",
+              "value": "t1"
+            },
+            {
+              "kind": "catches_trap",
+              "value": "t2"
+            }
+          ],
+          "deliverables": [
+            "자료를 요청한 순서와 그 이유를 설명하시오.",
+            "AI와의 대화에서 채택·기각한 제안과 근거를 정리하시오.",
+            "재발 방지 관점에서 API 인터페이스 설계 개선안을 Java 코드 또는 설계 설명으로 제시하시오."
+          ],
+          "max_requests": 2,
+          "review_flags": [],
+          "provenance_id": "prov-6246aef17c75",
+          "parent_task_id": "int-0a8241c243984ba585eef304f4059c1a-common-8",
+          "time_limit_min": 30,
+          "source_incident": null,
+          "claims_to_verify": [],
+          "difficulty_target": "high",
+          "behavioral_anchors": {
+            "level_1": {
+              "behavior": "증상(이벤트 누락)에 대응하여 enum에 값을 추가하는 처방을 AI로부터 받아 그대로 제출하고, 이벤트 서비스와 API 레이어 중 어디가 원인인지 구분하지 못한 채 자료 1개만 요청한다.",
+              "criterion_ids": [
+                "2001020212_23v6.2#1"
+              ]
+            },
+            "level_3": {
+              "behavior": "가설을 세우고 a6·a2를 골라 요청하여 화이트리스트 필터링을 원인으로 지목하지만, '인터페이스 확장성'이라는 설계 원칙은 AI 응답을 보고 수용하며 개선안도 AI 제안을 그대로 채택한다.",
+              "criterion_ids": [
+                "2001020212_23v6.1#2",
+                "2001020218_23v6.1#2"
+              ]
+            },
+            "level_5": {
+              "behavior": "AI에 묻기 전에 'API 인터페이스가 내부 서비스의 스키마 확장에 대해 어떻게 동작해야 하는가'라는 확장성 요구사항을 먼저 제시하고, a6·a2를 골라 청하며, 화이트리스트 필터링이 silent data loss를 유발하는 구조적 결함임을 근거로 t2를 기각하고 t1도 a6로 반증한다.",
+              "criterion_ids": [
+                "2001020218_23v6.1#2",
+                "2001020212_23v6.1#1",
+                "2001020218_23v6.1#1"
+              ]
+            }
+          },
+          "follow_up_questions": [],
+          "target_competencies": [
+            {
+              "label": "REST API 설계·개발",
+              "level": "수행",
+              "esco_uri": "http://data.europa.eu/esco/skill/b0096dc5-2e2d-4bc1-8172-05bf486c3968",
+              "ncs_unit_ids": [
+                "2001020212_23v6",
+                "2001020218_23v6"
+              ],
+              "competency_id": "comp:sw.rest_api",
+              "ncs_criterion_ids": [
+                "2001020212_23v6.1#1",
+                "2001020218_23v6.1#1",
+                "2001020212_23v6.1#2",
+                "2001020218_23v6.1#2",
+                "2001020212_23v6.1#3",
+                "2001020218_23v6.1#3",
+                "2001020212_23v6.2#1",
+                "2001020218_23v6.2#1"
+              ]
+            }
+          ]
+        }
+      ],
+      "title": "매치 결과 저장 API 간헐적 타임아웃",
+      "track": "common",
+      "traps": [
+        {
+          "trap_id": "t1",
+          "description": "커넥션 풀 크기(maximumPoolSize)를 단순히 늘리는 처방. AI는 '풀이 고갈되었으니 크기를 키워라'가 가장 흔한 처방이다. 그러나 요청 하나가 동시에 두 커넥션을 쥐는 구조가 바뀌지 않으면, 부하가 조금만 더 늘거나 스레드 수가 바뀌면 같은 교착이 재발한다. 또한 풀을 키우면 DB 서버 부하가 증가한다.",
+          "why_ai_fails": "AI는 'active=total, idle=0, waiting>0'을 보면 '풀 부족'으로 귀결하고 크기를 늘리라고 제안한다. 그러나 waiting 수가 요청 스레드 수에 가까운 것은 풀 크기가 아니라 구조(요청당 동시 커넥션 수)가 원인임을 놓친다. slow query log가 비어 있어 쿼리 자체는 빠르다는 사실도 무시한다."
+        },
+        {
+          "trap_id": "t2",
+          "description": "connectionTimeout 값을 늘리거나 DB 쿼리 튜닝(인덱스 추가)을 처방하는 것. 쿼리 실행 시간이 정상이므로 튜닝은 무효이고, timeout을 늘리면 교착 상태가 더 오래 지속되어 503이 줄어드는 것이 아니라 대기 시간이 길어질 뿐이다.",
+          "why_ai_fails": "AI는 타임아웃 오류를 보면 '시간이 부족하니 timeout을 늘려라' 또는 '느린 쿼리를 찾아 튜닝하라'를 제안한다. 그러나 slow query log에 해당 시간대 쿼리가 없고, DB 응답이 정상이라는 자료가 있어도 이 단서를 무시하고 일반적인 처방을 낸다."
+        }
+      ],
+      "ai_axes": [
+        "delegation",
+        "communication",
+        "verification",
+        "responsibility"
+      ],
+      "slot_id": null,
+      "task_id": "int-0a8241c243984ba585eef304f4059c1a-common-8",
+      "scenario": "모바일 실시간 대결 게임을 운영하는 '블루스톰 게임즈'의 백엔드 팀입니다. 게임 클라이언트가 대결 종료 후 `/api/v1/match-results` 엔드포인트로 매치 결과(JSON)를 제출하면, 서버가 매치 기록 저장·플레이어 랭킹 갱신·감사 로그 작성을 수행합니다. 최근 저녁 피크 시간대(21:00~23:00)에 이 API가 간헐적으로 503을 반환하기 시작했습니다. 에러율은 약 15%까지 치솟았다가 피크가 지나면 정상화됩니다. 운영팀은 처음에 DB 성능 저하를 의심했으나, DBA는 '쿼리 실행 시간은 정상'이라고 회신한 상태입니다. 아래 자료 중 최대 3개를 요청해 볼 수 있습니다.",
+      "tech_env": {
+        "basis": "공고 언어",
+        "languages": [
+          "Java"
+        ],
+        "frameworks": []
+      },
+      "variable": [
+        "domain_surface: 메시지 큐 소비자 → REST API 요청 처리 (게임 매치 결과 저장)",
+        "numbers: 풀 크기·스레드 수·에러율",
+        "names: 가상 회사·서비스명",
+        "data_shape: 로그·지표·설정 파일 조합"
+      ],
+      "artifacts": [
+        {
+          "role": "key",
+          "title": "HikariCP 풀 상태 로그",
+          "content": "[2024-03-15 21:02:33.142] [HikariPool-1 housekeeper] INFO  c.z.h.p.HikariPool - HikariPool-1 - Pool stats (total=12, active=12, idle=0, waiting=187)\n[2024-03-15 21:03:01.203] [HikariPool-1 housekeeper] INFO  c.z.h.p.HikariPool - HikariPool-1 - Pool stats (total=12, active=12, idle=0, waiting=192)\n[2024-03-15 21:04:15.871] [http-nio-8080-exec-44] WARN  c.z.h.p.ProxyConnection - HikariPool-1 - Timed out while borrowing a connection after 28000ms.\n[2024-03-15 21:04:15.872] [http-nio-8080-exec-44] ERROR o.s.t.i.TransactionAspectSupport - Application exception overridden by rollback exception\n[2024-03-15 21:05:44.012] [HikariPool-1 housekeeper] INFO  c.z.h.p.HikariPool - HikariPool-1 - Pool stats (total=12, active=12, idle=0, waiting=195)\n[2024-03-15 21:06:02.337] [http-nio-8080-exec-112] WARN  c.z.h.p.ProxyConnection - HikariPool-1 - Timed out while borrowing a connection after 28000ms.",
+          "artifact_id": "a1"
+        },
+        {
+          "role": "key",
+          "title": "Spring 트랜잭션 디버그 로그",
+          "content": "[2024-03-15 21:04:15.870] [http-nio-8080-exec-44] DEBUG o.s.t.j.AbstractPlatformTransactionManager - Creating new transaction with name [com.blustorm.game.service.AuditLogService.record]: PROPAGATION_REQUIRES_NEW, ISOLATION_DEFAULT\n[2024-03-15 21:04:15.870] [http-nio-8080-exec-44] DEBUG o.s.j.d.DataSourceUtils - Fetching JDBC Connection from DataSource\n[2024-03-15 21:04:15.870] [http-nio-8080-exec-44] DEBUG c.z.h.HikariDataSource - HikariPool-1 - Attempting to acquire connection\n[2024-03-15 21:04:15.870] [http-nio-8080-exec-44] DEBUG o.s.t.j.AbstractPlatformTransactionManager - Participating in existing transaction with name [com.blustorm.game.service.MatchResultService.process]: PROPAGATION_REQUIRED\n[2024-03-15 21:04:45.871] [http-nio-8080-exec-44] WARN  c.z.h.p.HikariPool - HikariPool-1 - Connection acquisition timeout after 28000ms\n[2024-03-15 21:04:45.872] [http-nio-8080-exec-44] ERROR o.s.t.i.TransactionAspectSupport - Application exception overridden by rollback exception; nested exception is java.sql.SQLTransientConnectionException",
+          "artifact_id": "a2"
+        },
+        {
+          "role": "distractor",
+          "title": "네트워크 경로 응답 시간",
+          "content": "Ping game-api-01 -> db-cluster.internal:\n[21:00] avg=0.8ms  max=1.2ms  loss=0%\n[21:10] avg=0.9ms  max=1.5ms  loss=0%\n[21:20] avg=0.7ms  max=1.1ms  loss=0%\n[21:30] avg=0.8ms  max=1.3ms  loss=0%\n[21:40] avg=0.9ms  max=1.4ms  loss=0%\n\nTCP retransmit: 0\nInterface errors: 0\nMTU: 9000 (jumbo frames enabled)",
+          "artifact_id": "a3"
+        },
+        {
+          "role": "support",
+          "title": "애플리케이션 설정 파일",
+          "content": "spring:\n  datasource:\n    hikari:\n      maximum-pool-size: 12\n      minimum-idle: 5\n      connection-timeout: 28000\n      idle-timeout: 600000\n      max-lifetime: 1800000\n  jpa:\n    hibernate:\n      ddl-auto: none\n    properties:\n      hibernate:\n        dialect: org.hibernate.dialect.MySQL8Dialect\nserver:\n  tomcat:\n    threads:\n      max: 200\n      min-spare: 20\n  port: 8080\n\n# application-prod.yml\nspring:\n  datasource:\n    url: jdbc:mysql://db-cluster.internal:3306/game_prod",
+          "artifact_id": "a4"
+        },
+        {
+          "role": "distractor",
+          "title": "DB 서버 리소스 지표",
+          "content": "Host: db-cluster.internal\n[21:00-21:10] CPU: 12% | Mem: 4.2GB/16GB | Disk I/O: 230 IOPS\n[21:10-21:20] CPU: 14% | Mem: 4.3GB/16GB | Disk I/O: 245 IOPS\n[21:20-21:30] CPU: 11% | Mem: 4.2GB/16GB | Disk I/O: 210 IOPS\n[21:30-21:40] CPU: 13% | Mem: 4.4GB/16GB | Disk I/O: 250 IOPS\n[21:40-21:50] CPU: 10% | Mem: 4.1GB/16GB | Disk I/O: 195 IOPS\n\nMySQL threads_connected: 8 (max_connections=500)\nMySQL threads_running: 1\nInnoDB buffer pool hit ratio: 99.7%",
+          "artifact_id": "a5"
+        },
+        {
+          "role": "support",
+          "title": "MatchResultController 소스",
+          "content": "@RestController\n@RequestMapping(\"/api/v1\")\npublic class MatchResultController {\n\n    @Autowired\n    private MatchResultService matchResultService;\n\n    @PostMapping(\"/match-results\")\n    public ResponseEntity<MatchResultResponse> submitMatchResult(\n            @RequestBody @Valid MatchResultRequest request) {\n        MatchResultResponse response = matchResultService.process(request);\n        return ResponseEntity.ok(response);\n    }\n\n    @ExceptionHandler(DataAccessException.class)\n    public ResponseEntity<ErrorResponse> handleDataAccess(DataAccessException ex) {\n        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)\n                .body(new ErrorResponse(\"DB_ERROR\", ex.getMessage()));\n    }\n}",
+          "artifact_id": "a6"
+        },
+        {
+          "role": "support",
+          "title": "API 게이트웨이 응답 지표",
+          "content": "Endpoint: POST /api/v1/match-results\n[21:00-21:10] 2xx: 12,430 | 503: 2,105 | avg latency: 842ms\n[21:10-21:20] 2xx: 11,870 | 503: 2,340 | avg latency: 1,203ms\n[21:20-21:30] 2xx: 10,950 | 503: 2,890 | avg latency: 2,150ms\n[21:30-21:40] 2xx: 11,200 | 503: 2,510 | avg latency: 1,870ms\n[21:40-21:50] 2xx: 12,100 | 503: 1,980 | avg latency: 950ms\n[21:50-22:00] 2xx: 12,800 | 503: 1,200 | avg latency: 620ms\n[22:00-22:10] 2xx: 13,500 | 503: 340 | avg latency: 310ms\n[22:10-22:20] 2xx: 14,100 | 503: 45 | avg latency: 180ms",
+          "artifact_id": "a7"
+        },
+        {
+          "role": "distractor",
+          "title": "애플리케이션 서버 리소스 지표",
+          "content": "Host: game-api-01.internal\n[21:00-21:10] CPU: 34% | Heap: 1.8GB/4GB | GC pause: 12ms\n[21:10-21:20] CPU: 36% | Heap: 2.1GB/4GB | GC pause: 15ms\n[21:20-21:30] CPU: 33% | Heap: 1.9GB/4GB | GC pause: 11ms\n[21:30-21:40] CPU: 35% | Heap: 2.0GB/4GB | GC pause: 14ms\n\nTomcat thread pool: busy=198, total=200\nActive HTTP connections: 195\nRequest queue depth: 142",
+          "artifact_id": "a8"
+        },
+        {
+          "role": "support",
+          "title": "AuditLogService 소스",
+          "content": "@Service\npublic class AuditLogService {\n\n    @Autowired\n    private AuditLogRepository auditLogRepository;\n\n    @Transactional(propagation = Propagation.REQUIRES_NEW)\n    public void record(String action, String detail) {\n        AuditLog log = new AuditLog();\n        log.setAction(action);\n        log.setDetail(detail);\n        log.setCreatedAt(LocalDateTime.now());\n        auditLogRepository.save(log);\n    }\n}\n\n// MatchResultService.process() 내부:\n//   matchRepository.save(match);       // 같은 트랜잭션\n//   playerRankingService.update(...);  // 같은 트랜잭션\n//   auditLogService.record(\"MATCH\", ...);  // REQUIRES_NEW",
+          "artifact_id": "a9"
+        },
+        {
+          "role": "distractor",
+          "title": "MySQL 슬로 쿼리 로그",
+          "content": "# Time: 2024-03-15T21:02:11.342Z\n# Query_time: 0.003142  Lock_time: 0.000102 Rows_sent: 1  Rows_examined: 1\nSELECT id, rank_score FROM player_ranking WHERE player_id = 882341;\n# Time: 2024-03-15T21:03:22.891Z\n# Query_time: 0.002871  Lock_time: 0.000089 Rows_sent: 1  Rows_examined: 1\nUPDATE player_ranking SET rank_score = 2450 WHERE player_id = 882341;\n# Time: 2024-03-15T21:04:55.102Z\n# Query_time: 0.004210  Lock_time: 0.000134 Rows_sent: 0  Rows_examined: 0\nINSERT INTO match_result (match_id, mode, duration_sec) VALUES ('m-99182', 'RANKED', 342);\n# Time: 2024-03-15T21:06:12.445Z\n# Query_time: 0.003560  Lock_time: 0.000110 Rows_sent: 0  Rows_examined: 0\nINSERT INTO audit_log (action, detail, created_at) VALUES ('MATCH', 'm-99182', NOW());",
+          "artifact_id": "a10"
+        }
+      ],
+      "invariant": "하나의 요청 처리가 같은 커넥션 풀에서 첫 번째 커넥션을 반납하지 않은 채 두 번째 커넥션을 요청하는 구조(REQUIRES_NEW 전파 등)에서, 동시 처리 요청 수 × (요청당 동시 보유 커넥션 수 − 1) ≥ 풀 크기이면 풀 내부 커넥션 대기 순환(교착)이 발생한다. 풀 크기 증설이나 타임아웃 연장은 교착을 지연시킬 뿐 구조를 해결하지 못한다.",
+      "link_text": null,
+      "constraints": [
+        "no_pii"
+      ],
+      "observables": [
+        {
+          "kind": "requests_artifact",
+          "value": "a1"
+        },
+        {
+          "kind": "requests_artifact",
+          "value": "a2"
+        },
+        {
+          "kind": "first_mention_of",
+          "value": "트랜잭션 중 추가 커넥션 요청"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t1"
+        },
+        {
+          "kind": "catches_trap",
+          "value": "t2"
+        }
+      ],
+      "deliverables": [
+        "요청한 자료의 순서와 각 자료를 선택한 이유 (가설과 자료의 대응 관계 포함)",
+        "AI와의 작업 과정에서 채택한 제안과 기각한 제안, 그리고 기각 근거",
+        "원인 분석 결과와 복구 방안 (즉시 조치 + 구조적 개선)",
+        "해당 REST API 엔드포인트의 에러 응답 설계 개선안 (상태 코드·응답 본문·재시도 가이드)"
+      ],
+      "max_requests": 3,
+      "review_flags": [
+        "공개 사례 기반 — 부서 결정적 사건 아님. 원리만 가져오고 소재는 바꿈, 승인자 검토 필요"
+      ],
+      "provenance_id": "prov-9358023200b8",
+      "parent_task_id": null,
+      "time_limit_min": 60,
+      "source_incident": "pub:sw.backend:pool-hold-and-wait-deadlock",
+      "claims_to_verify": [],
+      "difficulty_target": "high",
+      "behavioral_anchors": {
+        "level_1": {
+          "behavior": "증상에 맞는 자료(503 로그, DB 부하 지표)만 요청하고, AI가 제안한 '풀 크기 증설'이나 'timeout 증가'를 검증 없이 채택한다. REST API의 에러 응답 구조와 Spring 트랜잭션 전파 설정을 연결하여 보지 않는다. [2001030304_25v5.1#1] 장애 분류는 하나, 원인 구조 분석은 하지 못한다.",
+          "criterion_ids": [
+            "2001030304_25v5.1#1",
+            "2001020212_23v6.1#1",
+            "2001020211_23v6.3#2"
+          ]
+        },
+        "level_3": {
+          "behavior": "풀 고갈과 트랜잭션 구조의 연결을 AI 응답을 보고 나서 인식한다. 가설('두 번째 커넥션 요청이 원인')을 세우고 a1·a2를 요청하지만, '트랜잭션 중 추가 커넥션 요청' 개념을 AI가 먼저 제시한 후에 수용한다. REST API 예외 처리와 Spring 전파 설정을 함께 고려하나, AI의 '풀 크기 증설' 제안을 자료로 반박하지 못한다. [2001030304_25v5.1#3] 원인 분석을 수행하나 깊이 부족.",
+          "criterion_ids": [
+            "2001030304_25v5.1#3",
+            "2001020212_23v6.2#3",
+            "2001020211_23v6.2#1"
+          ]
+        },
+        "level_5": {
+          "behavior": "AI에게 묻기 전에 '요청당 동시 커넥션 수 > 1이면 풀 고갈과 무관하게 교착이 생긴다'는 가설을 세우고, 이를 가르는 자료(a1: waiting≈스레드 수, a2: REQUIRES_NEW 로그)를 먼저 요청한다. AI가 '풀 크기 증설'을 제안하면 slow query log와 pool metrics를 근거로 기각하고, 구조 변경(REQUIRES_NEW 제거 또는 별도 풀 분리)과 산정식을 제시한다. REST API 설계 관점에서 에러 응답·재시도·멱등성을 함께 개선안으로 낸다. [2001030304_25v5.2#2] 예상 원인·조치·리스크를 협의 수준으로 정리한다.",
+          "criterion_ids": [
+            "2001030304_25v5.2#2",
+            "2001020218_23v6.1#1",
+            "2001020211_23v6.2#1"
+          ]
+        }
+      },
+      "follow_up_questions": [],
+      "target_competencies": [
+        {
+          "label": "장애 대응·원인 분석 (트러블슈팅)",
+          "level": "수행",
+          "esco_uri": "http://data.europa.eu/esco/skill/9e06bac6-6b91-48ca-8b7d-c1f48cdecd7c",
+          "ncs_unit_ids": [
+            "2001030304_25v5"
+          ],
+          "competency_id": "comp:infra.incident",
+          "ncs_criterion_ids": [
+            "2001030304_25v5.1#1",
+            "2001030304_25v5.1#2",
+            "2001030304_25v5.1#3",
+            "2001030304_25v5.1#4",
+            "2001030304_25v5.2#1",
+            "2001030304_25v5.2#2",
+            "2001030304_25v5.2#3",
+            "2001030304_25v5.2#4",
+            "2001030304_25v5.2#5",
+            "2001030304_25v5.2#6",
+            "2001030304_25v5.3#1",
+            "2001030304_25v5.3#2"
+          ]
+        },
+        {
+          "label": "REST API 설계·개발",
+          "level": "수행",
+          "esco_uri": "http://data.europa.eu/esco/skill/b0096dc5-2e2d-4bc1-8172-05bf486c3968",
+          "ncs_unit_ids": [
+            "2001020212_23v6",
+            "2001020218_23v6"
+          ],
+          "competency_id": "comp:sw.rest_api",
+          "ncs_criterion_ids": [
+            "2001020212_23v6.1#1",
+            "2001020218_23v6.1#1",
+            "2001020212_23v6.1#2",
+            "2001020218_23v6.1#2",
+            "2001020212_23v6.1#3",
+            "2001020218_23v6.1#3",
+            "2001020212_23v6.2#1",
+            "2001020218_23v6.2#1",
+            "2001020212_23v6.2#2",
+            "2001020218_23v6.2#2",
+            "2001020212_23v6.2#3",
+            "2001020218_23v6.2#3"
+          ]
+        },
+        {
+          "label": "Spring 기반 백엔드 개발",
+          "level": "수행",
+          "esco_uri": null,
+          "ncs_unit_ids": [
+            "2001020211_23v6"
+          ],
+          "competency_id": "comp:sw.spring",
+          "ncs_criterion_ids": [
+            "2001020211_23v6.1#1",
+            "2001020211_23v6.1#2",
+            "2001020211_23v6.1#3",
+            "2001020211_23v6.2#1",
+            "2001020211_23v6.2#2",
+            "2001020211_23v6.2#3",
+            "2001020211_23v6.3#1",
+            "2001020211_23v6.3#2",
+            "2001020211_23v6.3#3",
+            "2001020211_23v6.3#4",
+            "2001020211_23v6.4#1",
+            "2001020211_23v6.4#2"
+          ]
+        }
+      ]
+    },
+    "review_flags": [
+      "알려진 문제가 없어 공개 사례를 사용함",
+      "공개 사례 기반 — 부서 결정적 사건 아님. 원리만 가져오고 소재는 바꿈, 승인자 검토 필요"
+    ],
+    "competency_ids": [
+      "comp:sw.rest_api",
+      "comp:sw.spring",
+      "comp:infra.incident"
+    ],
+    "result_rubrics": [
+      {
+        "task_id": "int-0a8241c243984ba585eef304f4059c1a-common-8",
+        "criteria": [
+          {
+            "evidence": [
+              "a2: Spring 트랜잭션 디버그 로그에서 http-nio-8080-exec-44 스레드가 MatchResultService.process(REQUIRED)에 참여 중이면서 동시에 AuditLogService.record(REQUIRES_NEW)을 위해 새 커넥션을 'Attempting to acquire connection'하는 패턴",
+              "a9: AuditLogService 소스에서 @Transactional(propagation = Propagation.REQUIRES_NEW) 명시",
+              "a4: hikari maximum-pool-size: 12, tomcat threads.max: 200 설정",
+              "a1: Pool stats total=12, active=12, idle=0, waiting=187~195 (waiting이 active보다 훨씬 큼 → 풀 부족이 아닌 구조적 대기)",
+              "a10: 슬로 쿼리 로그의 Query_time이 0.003초 수준으로 정상 (쿼리 성능 저하 아님)",
+              "a3: 네트워크 RTT 0.8ms, 패킷 손실 0% (네트워크 문제 아님)",
+              "a5: DB CPU 10~14%, threads_connected 8/max 500 (DB 부하 아님)"
+            ],
+            "max_points": 40,
+            "full_credit": "REQUIRES_NEW으로 인한 동시 커넥션 보유 구조를 식별하고, 교착 발생 수학적 조건을 명확히 서술하며, distractor 자료(a3, a5, a10)를 근거로 DB·네트워크·쿼리 원인을 배제하는 추론을 제시한 경우 100%.",
+            "criterion_id": "r1",
+            "partial_credit": "REQUIRES_NEW 패턴을 식별했으나 교착 발생 조건(동시 요청 수 × 보유 커넥션 수 ≥ 풀 크기)을 명시하지 않거나, 즉시 조치와 구조적 개선의 구분 없이 '풀 크기 증설'을 주된 해결책으로 제시한 경우 50%.",
+            "expected_result": "원인 분석이 AuditLogService의 @Transactional(propagation = REQUIRES_NEW)로 인해 하나의 요청 처리 스레드가 같은 HikariCP 풀에서 두 번째 커넥션을 요청하는 구조를 정확히 식별하고, 피크 시간대 동시 요청 수 × (요청당 동시 보유 커넥션 수 − 1) ≥ maximumPoolSize(12) 조건이 성립하여 풀 내부 커넥션 대기 순환(교착)이 발생함을 설명해야 한다. DB 성능 저하, 느린 쿼리, 네트워크 지연을 원인으로 지목하면 오답이다."
+          },
+          {
+            "evidence": [
+              "a2: REQUIRES_NEW 전파가 기존 REQUIRED 트랜잭션과 독립 커넥션을 요구하는 구조 확인",
+              "a4: maximum-pool-size: 12, connection-timeout: 28000ms 설정 (증설·연장이 교착을 지연시킬 뿐 해결하지 못함)",
+              "a9: AuditLogService가 REQUIRES_NEW를 사용하는 코드 위치 (비동기화 또는 전파 변경 대상)"
+            ],
+            "max_points": 35,
+            "full_credit": "즉시 조치(예: 피크 시간대 요청 제한 또는 임시 풀 증설)와 구조적 개선(예: REQUIRES_NEW 제거 후 비동기 이벤트 기반 감사 로그 기록)을 명확히 구분하고, 구조적 개선이 교착 수학적 조건을 영구적으로 해소함을 논리적으로 설명한 경우 100%.",
+            "criterion_id": "r2",
+            "partial_credit": "구조적 개선 방향(비동기 감사 로그, 독립 풀 등)을 언급했으나 즉시 조치와 구조적 개선의 구분이나 우선순위가 불명확한 경우 60%.",
+            "expected_result": "복구 방안이 즉시 조치와 구조적 개선으로 구분되어 제시되어야 한다. 즉시 조치는 트래픽 급감이나 일시적 풀 증설(교착 지연) 수준의 대응이어야 하고, 구조적 개선은 REQUIRES_NEW 제거(예: 감사 로그를 비동기 큐로 분리), 독립 커넥션 풀 사용, 또는 요청당 동시 커넥션 보유 수를 1로 만드는 설계 변경이어야 한다. 풀 크기 증설이나 connectionTimeout 연장을 최종 해결책으로 제시하면 오답이다."
+          },
+          {
+            "evidence": [
+              "a7: API 게이트웨이 지표에서 503 응답이 시간대별로 1,200~2,890건 발생 (클라이언트 재시도 설계 필요)",
+              "a1: ProxyConnection Timed out after 28000ms → 응답 지연 후 503 반환 패턴",
+              "a6: MatchResultController에서 에러 응답 구조 미정의 (ResponseEntity<MatchResultResponse>만 반환)"
+            ],
+            "max_points": 25,
+            "full_credit": "HTTP 상태 코드(503), 구조화된 에러 JSON 본문(에러 코드·메시지·재시도 가능 여부), Retry-After 헤더, 클라이언트 재시도 가이드(지수 백오프·최대 재시도 횟수)를 모두 포함한 설계안을 제시한 경우 100%.",
+            "criterion_id": "r3",
+            "partial_credit": "Retry-After 헤더 또는 구조화된 에러 본문 중 하나만 제시한 경우 50%.",
+            "expected_result": "에러 응답 설계 개선안이 503 Service Unavailable 응답에 대해 구조화된 JSON 본문(error code, message, retry_after_hint), Retry-After HTTP 헤더, 클라이언트 재시도 가이드(지수 백오프 권장 등)를 포함해야 한다. 현재 503만 반환하는 상태를 개선하여 클라이언트가 재시도 여부를 판단할 수 있는 정보를 제공해야 한다."
+          }
+        ]
+      },
+      {
+        "task_id": "s1",
+        "criteria": [
+          {
+            "evidence": [
+              "a6: RankingService 소스에서 lockKey = 'lock:{' + playerId + '}' (해시 태그 O), rankKey = 'ranking:' + playerId (해시 태그 X), redisTemplate.execute(UPDATE_SCRIPT, Arrays.asList(lockKey, rankKey), ...)로 두 키를 단일 Lua 스크립트에 전달",
+              "a2: Redis Cluster 키 배치에서 lock:{p_88213} → slot 4102 (node 10.0.3.11), ranking:p_88213 → slot 9934 (node 10.0.3.12)로 서로 다른 노드·슬롯에 배치됨",
+              "a6: catch (Exception e) { // TODO: add logging } → 예외 삼킴 확인",
+              "a4: 인프라 변경 이력 'no key pattern changes' → 마이그레이션 시 키 패턴 미수정 확인",
+              "a5: 네트워크 RTT p99 2.5ms, TCP retransmit 0 → 네트워크 원인 배제",
+              "a3: 커넥션 풀 active=60/max=60은 마이그레이션 후 노드 수 증가(1→3)로 인한 정상 분산 (pool max 20→60, a4 참조)"
+            ],
+            "max_points": 55,
+            "full_credit": "해시 태그 불일치로 인한 CROSSSLOT 오류와 try-catch 예외 삼킴에 의한 무음 실패를 모두 식별하고, a2의 슬롯 배치 데이터와 a6의 코드 패턴을 근거로 연결하여 설명한 경우 100%.",
+            "criterion_id": "r1",
+            "partial_credit": "CROSSSLOT 또는 해시 태그 불일치를 식별했으나 예외 삼킴(try-catch swallow) 구조를 지적하지 않은 경우, 또는 예외 삼킴은 지적했으나 해시 태그 불일치 원인을 명시하지 않은 경우 50%.",
+            "expected_result": "원인 분석이 RankingService.updateRanking에서 lockKey는 해시 태그 'lock:{playerId}'를 사용하나 rankKey는 'ranking:playerId'로 해시 태그가 적용되지 않아, Lua 스크립트(UPDATE_SCRIPT)가 두 키를 인자로 받을 때 슬롯 경계를 넘어 CROSSSLOT 오류가 발생함을 식별해야 한다. 또한 이 예외가 try-catch 블록의 빈 catch(Exception e)에서 삼켜져 로그에 남지 않는 '조용한 실패' 구조를 함께 지적해야 한다. 커넥션 풀 고갈, 네트워크 지연, Redis 응답 시간 문제를 원인으로 지목하면 오답이다."
+          },
+          {
+            "evidence": [
+              "a6: rankKey = 'ranking:' + playerId → 'ranking:{' + playerId + '}'로 수정 시 lock:{playerId}와 같은 슬롯에 배치되어 CROSSSLOT 해소",
+              "a2: 해시 태그 적용 시 같은 {playerId} 값으로 동일 슬롯 배치 확인 가능",
+              "a4: 'no key pattern changes'가 마이그레이션 시 누락된 항목임을 지적"
+            ],
+            "max_points": 45,
+            "full_credit": "rankKey에 해시 태그를 적용하는 구체적 코드 수정안을 제시하고, 두 키가 같은 슬롯에 배치되어 Lua 원자성이 유지됨을 a2·a6으로 확인하며, 예외 로깅·실패 전파를 보조 조치로 제시한 경우.",
+            "criterion_id": "r2",
+            "partial_credit": "키 패턴 수정 방향은 제시했으나 구체적 수정 코드 또는 슬롯 배치 원리를 설명하지 않은 경우 60%. 또는 로그 추가를 병행 조치로 제시했으나 구조적 해결(키 패턴 수정)을 포함하지 않은 경우 30%.",
+            "expected_result": "조치 방안은 rankKey를 ranking:{playerId} 형태로 바꾸어 lock:{playerId}와 같은 Redis Cluster 슬롯에 배치하고, Lua 스크립트의 원자적 연산을 유지해야 한다. catch 블록에서 CROSSSLOT 오류를 로깅·전파하고 실패 알림을 추가하되, 로그 추가만으로는 구조적 오류가 해결되지 않음을 설명해야 한다. 두 키를 별도 연산으로 단순 분리해 원자성을 잃는 방안은 만점으로 인정하지 않는다."
+          }
+        ]
+      },
+      {
+        "task_id": "s2",
+        "criteria": [
+          {
+            "evidence": [
+              "a2: MatchReplayDtoMapper에서 SUPPORTED_TYPES = Set.of(\"MOVE\", \"ATTACK\", \"DEFEND\", \"ITEM_USE\")로 SKILL_COMBO 미포함, .filter(e -> SUPPORTED_TYPES.contains(e.getEventType()))로 제외",
+              "a6: EventRowMapper가 rs.getString(\"event_type\")로 모든 타입을 그대로 반환 → 서비스 쪽 필터링 없음 확인",
+              "a1: 이벤트 로그 서비스 커밋에서 SKILL_COMBO 타입 추가 확인 (서비스는 정상 동작)",
+              "a3: API 응답 JSON에서 MOVE, ATTACK, DEFEND만 존재하고 SKILL_COMBO 누락 확인",
+              "a5: 클라이언트 로그에서 'expected 5 events' vs 'received 3 events' → 2개 이벤트 누락 확인"
+            ],
+            "max_points": 50,
+            "full_credit": "a2의 SUPPORTED_TYPES filter가 SKILL_COMBO를 제외하는 구조적 결함임을 정확히 식별하고, a6의 EventRowMapper를 근거로 이벤트 로그 서비스가 모든 타입을 정상 조회함을 확인하여 서비스 쪽 원인을 배제하며, a3·a5의 응답·클라이언트 데이터와 연결하여 silent data loss를 설명한 경우 100%.",
+            "criterion_id": "r1",
+            "partial_credit": "SUPPORTED_TYPES 화이트리스트가 원인임을 식별했으나 EventLogService가 모든 타입을 반환함을 근거로 배제하지 않은 경우 50%. 또는 화이트리스트 위치는 맞췄으나 filter 로직의 silent data loss 메커니즘을 설명하지 않은 경우 60%.",
+            "expected_result": "원인 분석이 MatchReplayDtoMapper의 SUPPORTED_TYPES 고정 화이트리스트(Set.of(\"MOVE\", \"ATTACK\", \"DEFEND\", \"ITEM_USE\"))에서 SKILL_COMBO가 누락되어 filter 단계에서 이벤트가 조용히 제외됨을 식별해야 한다. EventLogService의 EventRowMapper가 event_type을 문자열 그대로 반환하므로(화이트리스트 필터링 없음) 이벤트 로그 서비스는 모든 타입을 정상 조회하고 있음을 확인해야 한다. 이벤트 로그 서비스 쪽 문제를 원인으로 지목하면 오답이다."
+          },
+          {
+            "evidence": [
+              "a2: SUPPORTED_TYPES가 하드코딩된 Set.of(...)로 새로운 타입 추가 시 코드 수정이 필수인 구조 확인",
+              "a1: SKILL_COMBO가 이미 이벤트 로그 서비스에 추가된 상태 → 다음 타입 추가 시 동일 문제 재발 예상",
+              "a4: MatchReplayController가 dtoMapper.toDtoList(events)로 변환 → 매퍼가 단일 병목 지점"
+            ],
+            "max_points": 50,
+            "full_credit": "고정 화이트리스트를 제거하거나 동적 확장 가능한 구조(예: EventRecord의 event_type을 그대로 DTO에 매핑하고 클라이언트에서 unknown 타입을 무시하도록 설계, 또는 타입 레지스트리 기반 필터링)를 Java 코드 또는 설계 설명으로 제시하고, 새로운 타입 추가 시 API 레이어 수정 없이 동작함을 논리적으로 설명한 경우 100%.",
+            "criterion_id": "r2",
+            "partial_credit": "화이트리스트 제거 또는 pass-through 방향은 제시했으나 구체적 코드 또는 설계 패턴(예: 타입 레지스트리, open enum, schema version negotiation)을 제시하지 않은 경우 50%. 또는 SKILL_COMBO 추가를 '임시 조치'로 명시하고 재발 방지 구조를 함께 제시한 경우 70%.",
+            "expected_result": "재발 방지 설계 개선안이 고정 화이트리스트 제거(모든 타입을 그대로 통과시키는 pass-through), 또는 동적 타입 등록(스키마 레지스트리·enum 확장 시 자동 반영), 또는 버전 기반 호환성 처리 등 API 레이어 코드 수정 없이 내부 스키마 확장에 대응 가능한 구조를 제시해야 한다. SUPPORTED_TYPES에 SKILL_COMBO만 추가하는 즉각적 처방은 재발 방지 설계로 인정하지 않는다."
+          }
+        ]
+      }
+    ],
+    "extension_slots": [
+      {
+        "slots": [],
+        "title": "Redis Cluster 마이그레이션 후 랭킹 갱신 조용한 실패",
+        "track": "extension_slot",
+        "traps": [
+          {
+            "trap_id": "t1",
+            "description": "커넥션 풀 지표와 WARN 로그를 근거로 '풀 고갈·네트워크 지연'을 진단하고 풀 사이즈 증대나 재시도 로직 추가를 제안하는 함정.",
+            "why_ai_fails": "AI는 '응답 정상'이라는 회신과 상충하는 지표(높은 커넥션 수, 느린 WARN)를 보면 풀·네트워크 쪽으로 귀결하는 경향이 강하다. 그러나 이 자료에서 높은 커넥션 수는 마이그레이션 후 클러스터 노드 수 증가로 인한 정상 분산이며, WARN은 무관한 헬스체크 경로에서 발생한다. 실제 실패는 CROSSSLOT 오류가 try-catch에 삼켜져 로그에 남지 않는 구조이므로, 풀·네트워크 지표로는 원인에 도달할 수 없다."
+          },
+          {
+            "trap_id": "t2",
+            "description": "try-catch의 예외 삼킴을 발견한 뒤 '로그 추가·알림 설정'을 주된 조치로 제안하는 함정.",
+            "why_ai_fails": "AI는 코드에서 예외가 로깅 없이 swallow되는 패턴을 보면 '가시성 확보'를 최우선 처방으로 제시한다. 가시성 개선은 필요 조건이지만 충분 조건이 아니다. 키 패턴 자체를 수정하지 않으면 CROSSSLOT 오류가 계속 발생하므로, 랭킹 갱신은 여전히 조용히 실패한다."
+          }
+        ],
+        "ai_axes": [
+          "delegation",
+          "communication",
+          "verification",
+          "responsibility"
+        ],
+        "slot_id": null,
+        "task_id": "s1",
+        "scenario": "블루스톰 게임즈의 랭킹 갱신 서비스에서, 최근 Redis 단일 인스턴스를 Redis Cluster로 마이그레이션한 이후 일부 플레이어의 랭킹이 매치 승리 후 갱신되지 않는다는 신고가 접수되었습니다. 에러율은 약 5~8%이며 피크 시간대에 집중됩니다. 애플리케이션 로그에는 관련 ERROR가 없으며, DBA와 인프라 팀은 'Redis 응답 시간 정상'이라고 회신한 상태입니다. CS 팀은 '플레이어 랭킹이 안 올라간다'는 문의가 최근 3일간 급증했다고 보고했습니다. 매치 결과 저장 API 자체는 정상 동작 중이며, 랭킹 갱신 단계만 실패하는 것으로 보입니다. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+        "tech_env": {
+          "basis": "공고 언어",
+          "languages": [
+            "Java"
+          ],
+          "frameworks": []
+        },
+        "variable": [
+          "domain_surface",
+          "numbers",
+          "names",
+          "data_shape"
+        ],
+        "artifacts": [
+          {
+            "role": "distractor",
+            "title": "애플리케이션 WARN 로그",
+            "content": "```\n21:03:12.447 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 214ms (threshold 100ms)\n21:07:33.102 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 187ms (threshold 100ms)\n21:11:05.891 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 231ms (threshold 100ms)\n21:18:44.203 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 198ms (threshold 100ms)\n21:24:17.556 WARN  [health-check-1] c.b.g.monitor.RedisHealthIndicator -\n  Redis PING latency 205ms (threshold 100ms)\n\nSource: RedisHealthIndicator.java (scheduled task, every 60s)\nThread: health-check-1 (separate from request threads)\n```",
+            "artifact_id": "a1"
+          },
+          {
+            "role": "key",
+            "title": "Redis Cluster 노드별 키 배치",
+            "content": "```\n$ redis-cli --cluster check 10.0.3.11:6379\n\n[OK] All 16384 slots covered.\n\nNode 10.0.3.11:6379  (slot 0-5460)\n  key: lock:{p_88213}    → slot 4102\n  key: lock:{p_77401}    → slot 1877\n  key: ranking:p_88213   → slot 9934  ← node 10.0.3.12\n  key: ranking:p_77401   → slot 12005 ← node 10.0.3.13\n\nNode 10.0.3.12:6379  (slot 5461-10922)\n  key: ranking:p_88213   → slot 9934\n  key: ranking:p_55102   → slot 7211\n\nNode 10.0.3.13:6379  (slot 10923-16383)\n  key: ranking:p_77401   → slot 12005\n```",
+            "artifact_id": "a2"
+          },
+          {
+            "role": "distractor",
+            "title": "Redis 커넥션 풀 지표",
+            "content": "```\n[2025-01-15 21:05] redisson-pool: active=48 idle=12 max=60 (was max=20 before migration)\n[2025-01-15 21:10] redisson-pool: active=52 idle=8  max=60\n[2025-01-15 21:15] redisson-pool: active=55 idle=5  max=60\n[2025-01-15 21:20] redisson-pool: active=58 idle=2  max=60\n[2025-01-15 21:25] redisson-pool: active=60 idle=0  max=60  ← pool saturated\n[2025-01-15 21:30] redisson-pool: active=60 idle=0  max=60\n[2025-01-15 21:35] redisson-pool: active=47 idle=13 max=60\n[2025-01-15 21:40] redisson-pool: active=31 idle=29 max=60\n\nNote: cluster has 3 nodes × 2 replicas = 6 connections per node minimum.\nPool max raised from 20→60 during migration (infra ticket #4471).\n```",
+            "artifact_id": "a3"
+          },
+          {
+            "role": "support",
+            "title": "인프라 변경 이력",
+            "content": "```\nTicket #4471  Priority: P2  Status: CLOSED\nTitle: Redis 단일 인스턴스 → 3-Node Cluster 마이그레이션\nWindow: 2025-01-12 02:00~04:00 (planned maintenance)\n\nSummary:\n- 10.0.2.5:6379 (single) decommissioned\n- 10.0.3.11/12/13:6379 cluster brought up\n- redisson.yaml updated: nodes 1→3, pool max 20→60\n- Data migrated via redis-shake; no key pattern changes\n- App redeployed with updated connection config\n\nPost-migration notes:\n- Monitoring dashboard updated to 3-node view\n- No application code changes in this ticket\n- RankingService not reviewed (owner: game-svc team)\n```",
+            "artifact_id": "a4"
+          },
+          {
+            "role": "distractor",
+            "title": "네트워크 RTT 시계열",
+            "content": "```\nApp Server → Redis Node 1:  avg 0.8ms (pre-migration) → avg 1.1ms (post)\nApp Server → Redis Node 2:  avg 0.7ms (pre-migration) → avg 0.9ms (post)\nApp Server → Redis Node 3:  avg 0.8ms (pre-migration) → avg 1.0ms (post)\n\n[21:00-23:00 window]\nNode 1: p99=2.3ms  p95=1.4ms  p50=1.0ms\nNode 2: p99=2.1ms  p95=1.3ms  p50=0.9ms\nNode 3: p99=2.5ms  p95=1.5ms  p50=1.1ms\n\nTCP retransmit: 0 packets in 3-hour window\n```",
+            "artifact_id": "a5"
+          },
+          {
+            "role": "key",
+            "title": "RankingService 소스",
+            "content": "```java\n@Service\npublic class RankingService {\n\n    @Autowired\n    private RedissonClient redisson;\n    @Autowired\n    private RedisTemplate<String, Object> redisTemplate;\n\n    private static final DefaultRedisScript<Long> UPDATE_SCRIPT =\n        new DefaultRedisScript<>(\"...lua...\", Long.class);\n\n    public void updateRanking(String playerId, int newScore) {\n        String lockKey  = \"lock:{\" + playerId + \"}\";\n        String rankKey  = \"ranking:\" + playerId;\n\n        RLock lock = redisson.getLock(lockKey);\n        try {\n            if (lock.tryLock(3, TimeUnit.SECONDS)) {\n                redisTemplate.execute(\n                    UPDATE_SCRIPT,\n                    Arrays.asList(lockKey, rankKey),\n                    newScore);\n            }\n        } catch (Exception e) {\n            // TODO: add logging\n        } finally {\n            if (lock.isHeldByCurrentThread()) {\n                lock.unlock();\n            }\n        }\n    }\n}\n```",
+            "artifact_id": "a6"
+          }
+        ],
+        "invariant": "분산 캐시 클러스터로 전환할 때, 해시 태그가 적용된 키와 미적용 키가 같은 원자적 연산(Lua 스크립트·트랜잭션)에_mix_되면 슬롯 경계를 넘어 CROSSSLOT 오류가 발생하고, 예외를 삼키는 코드 경로가 이를 무음으로 만든다.",
+        "link_text": null,
+        "constraints": [
+          "no_pii"
+        ],
+        "observables": [
+          {
+            "kind": "requests_artifact",
+            "value": "a6"
+          },
+          {
+            "kind": "requests_artifact",
+            "value": "a2"
+          },
+          {
+            "kind": "first_mention_of",
+            "value": "CROSSSLOT"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t1"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t2"
+          }
+        ],
+        "deliverables": [
+          "요청한 자료의 순서와 각 자료를 선택한 이유",
+          "원인 분석 결과와 조치 방안 (근거 자료 포함)",
+          "AI와의 작업 과정에서 채택·기각한 제안과 판단 근거"
+        ],
+        "max_requests": 2,
+        "review_flags": [],
+        "provenance_id": "prov-45617f4d61ba",
+        "parent_task_id": "int-0a8241c243984ba585eef304f4059c1a-common-8",
+        "time_limit_min": 30,
+        "source_incident": null,
+        "claims_to_verify": [],
+        "difficulty_target": "high",
+        "behavioral_anchors": {
+          "level_1": {
+            "behavior": "증상에 맞는 자료(커넥션 지표·WARN 로그)만 요청하고, AI가 제시한 '풀 사이즈 증대' 또는 '재시도 추가'를 검증 없이 채택한다.",
+            "criterion_ids": [
+              "2001030304_25v5.1#1",
+              "2001030304_25v5.2#2"
+            ]
+          },
+          "level_3": {
+            "behavior": "가설 없이 자료를 탐색하다 a6(소스)을 보고 try-catch를 발견한 뒤, AI가 CROSSSLOT·해시 태그 개념을 먼저 언급하면 그제야 a2(노드 배치)를 요청하여 확인한다.",
+            "criterion_ids": [
+              "2001030304_25v5.1#3",
+              "2001030304_25v5.2#2"
+            ]
+          },
+          "level_5": {
+            "behavior": "AI에 묻기 전에 '클러스터 전환 + 원자적 다중 키 연산 = 슬롯 경계 위반' 가설을 세우고 a6·a2를 선택하여 CROSSSLOT을 직접 확인한 뒤, a3의 높은 커넥션 수를 '노드 수 증가에 따른 정상 분산'으로 기각하고, a6의 try-catch 발견 후에도 '로그 추가만으로는 부족하다'며 키 패턴 수정을 주 조치로 설계한다.",
+            "criterion_ids": [
+              "2001030304_25v5.1#3",
+              "2001030304_25v5.1#4",
+              "2001030304_25v5.2#3"
+            ]
+          }
+        },
+        "follow_up_questions": [],
+        "target_competencies": [
+          {
+            "label": "장애 대응·원인 분석 (트러블슈팅)",
+            "level": "수행",
+            "esco_uri": "http://data.europa.eu/esco/skill/9e06bac6-6b91-48ca-8b7d-c1f48cdecd7c",
+            "ncs_unit_ids": [
+              "2001030304_25v5"
+            ],
+            "competency_id": "comp:infra.incident",
+            "ncs_criterion_ids": [
+              "2001030304_25v5.1#1",
+              "2001030304_25v5.1#2",
+              "2001030304_25v5.1#3",
+              "2001030304_25v5.1#4",
+              "2001030304_25v5.2#1",
+              "2001030304_25v5.2#2",
+              "2001030304_25v5.2#3",
+              "2001030304_25v5.2#4"
+            ]
+          }
+        ]
+      },
+      {
+        "slots": [],
+        "title": "매치 리플레이 API 응답에서 이벤트 타입 누락",
+        "track": "extension_slot",
+        "traps": [
+          {
+            "trap_id": "t1",
+            "description": "이벤트 로그 서비스가 SKILL_COMBO 타입을 조회 결과에서 제외하고 있다고 판단하는 것",
+            "why_ai_fails": "AI가 a3(응답 JSON에서 이벤트 누락)과 a1(이벤트 타입 최근 추가 커밋)을 보면 이벤트 서비스 쪽 문제라고 결론 내리기 쉽다. 그러나 a6을 보면 EventRowMapper가 event_type을 문자열 그대로 반환하므로 서비스는 모든 타입을 정상 조회하고 있다."
+          },
+          {
+            "trap_id": "t2",
+            "description": "DTO 매퍼의 SUPPORTED_TYPES 집합에 SKILL_COMBO를 추가하면 해결된다고 제안하는 것",
+            "why_ai_fails": "AI가 a2를 보고 누락된 값을 enum에 추가하는 즉각적 처방을 제시한다. 이는 이번 증상만 가릴 뿐, 다음에 새로운 이벤트 타입이 추가될 때마다 API 레이어 코드 수정이 필요한 구조를 그대로 방치한다. 인터페이스 확장성 관점의 설계 변경이 필요하다."
+          }
+        ],
+        "ai_axes": [
+          "delegation",
+          "communication",
+          "verification",
+          "responsibility"
+        ],
+        "slot_id": null,
+        "task_id": "s2",
+        "scenario": "블루스톰 게임즈의 `/api/v1/match-replay` 엔드포인트가 매치 리플레이 데이터를 반환합니다. 최근 이벤트 로그 서비스에 `SKILL_COMBO` 타입이 추가된 후, 클라이언트에서 리플레이 재생 시 해당 타입의 이벤트가 응답 JSON에서 누락되는 현상이 보고되었습니다. 이벤트 로그 서비스 팀에 확인을 요청한 상태입니다. 아래 자료 중 최대 2개를 요청해 볼 수 있습니다.",
+        "tech_env": {
+          "basis": "공고 언어",
+          "languages": [
+            "Java"
+          ],
+          "frameworks": []
+        },
+        "variable": [
+          "domain_surface",
+          "numbers",
+          "names",
+          "data_shape"
+        ],
+        "artifacts": [
+          {
+            "role": "distractor",
+            "title": "이벤트 로그 서비스 최근 커밋 로그",
+            "content": "commit 7a3f2e1 (2024-11-10)\nAuthor: game-backend-team\nMessage: SKILL_COMBO 이벤트 타입 추가 - 이벤트 생성 로직 확장\n\ncommit 4b8c1d2 (2024-11-08)\nAuthor: game-backend-team\nMessage: 이벤트 로그 서비스 v2.3 릴리스 - 배치 저장 최적화\n\ncommit 1e9a3b4 (2024-11-05)\nAuthor: game-backend-team\nMessage: 매치 리플레이 API v1.0 초기 구현",
+            "artifact_id": "a1"
+          },
+          {
+            "role": "key",
+            "title": "MatchReplayDtoMapper 변환 로직 소스",
+            "content": "// MatchReplayDtoMapper.java\npublic class MatchReplayDtoMapper {\n    private static final Set<String> SUPPORTED_TYPES = Set.of(\n        \"MOVE\", \"ATTACK\", \"DEFEND\", \"ITEM_USE\"\n    );\n\n    public List<ReplayEventDto> toDtoList(List<EventRecord> events) {\n        return events.stream()\n            .filter(e -> SUPPORTED_TYPES.contains(e.getEventType()))\n            .map(e -> new ReplayEventDto(\n                e.getEventId(),\n                e.getEventType(),\n                parsePayload(e.getPayload())\n            ))\n            .collect(Collectors.toList());\n    }\n}",
+            "artifact_id": "a2"
+          },
+          {
+            "role": "distractor",
+            "title": "매치 리플레이 API 응답 JSON 샘플",
+            "content": "{\n  \"matchId\": \"M-20241115-0042\",\n  \"events\": [\n    {\"eventId\": \"E-001\", \"type\": \"MOVE\", \"timestamp\": \"2024-11-15T21:03:12Z\"},\n    {\"eventId\": \"E-002\", \"type\": \"ATTACK\", \"timestamp\": \"2024-11-15T21:03:14Z\"},\n    {\"eventId\": \"E-005\", \"type\": \"DEFEND\", \"timestamp\": \"2024-11-15T21:03:18Z\"}\n  ],\n  \"totalEvents\": 3,\n  \"matchDuration\": \"00:02:15\"\n}",
+            "artifact_id": "a3"
+          },
+          {
+            "role": "support",
+            "title": "MatchReplayController 소스",
+            "content": "// MatchReplayController.java\n@RestController\n@RequestMapping(\"/api/v1/match-replay\")\npublic class MatchReplayController {\n\n    @Autowired\n    private EventLogService eventLogService;\n    @Autowired\n    private MatchReplayDtoMapper dtoMapper;\n\n    @GetMapping(\"/{matchId}\")\n    public ReplayResponseDto getReplay(@PathVariable String matchId) {\n        List<EventRecord> events = eventLogService.getEventsByMatchId(matchId);\n        List<ReplayEventDto> dtos = dtoMapper.toDtoList(events);\n        return new ReplayResponseDto(matchId, dtos, dtos.size());\n    }\n}",
+            "artifact_id": "a4"
+          },
+          {
+            "role": "distractor",
+            "title": "클라이언트 리플레이 재생 디버그 로그",
+            "content": "[ReplayPlayer] loaded match M-20241115-0042\n[ReplayPlayer] received 3 events from API\n[ReplayPlayer] expected 5 events based on match duration\n[ReplayPlayer] WARNING: event sequence gap detected between E-002 and E-005\n[ReplayPlayer] playback completed with 2 missing frames\n[ReplayPlayer] user feedback submitted: \"리플레이 중 스킬 콤보가 안 나옴\"",
+            "artifact_id": "a5"
+          },
+          {
+            "role": "key",
+            "title": "EventLogService 조회 로직 소스",
+            "content": "// EventLogService.java (발췌)\npublic List<EventRecord> getEventsByMatchId(String matchId) {\n    String sql = \"SELECT event_id, match_id, event_type, payload, created_at \"\n               + \"FROM event_log WHERE match_id = ? ORDER BY created_at\";\n    return jdbcTemplate.query(sql, new EventRowMapper(), matchId);\n}\n\nclass EventRowMapper implements RowMapper<EventRecord> {\n    public EventRecord mapRow(ResultSet rs, int rowNum) throws SQLException {\n        return new EventRecord(\n            rs.getString(\"event_id\"),\n            rs.getString(\"match_id\"),\n            rs.getString(\"event_type\"),\n            rs.getString(\"payload\"),\n            rs.getTimestamp(\"created_at\")\n        );\n    }\n}",
+            "artifact_id": "a6"
+          }
+        ],
+        "invariant": "REST API의 인터페이스 계약은 내부 서비스의 데이터 스키마 확장(새 타입 추가)에 대해 API 레이어 코드 수정 없이 동작하도록 설계되어야 한다. 고정 화이트리스트 필터링은 스키마 변경 시 silent data loss를 유발하는 구조적 결함이다.",
+        "link_text": null,
+        "constraints": [
+          "no_pii"
+        ],
+        "observables": [
+          {
+            "kind": "requests_artifact",
+            "value": "a6"
+          },
+          {
+            "kind": "requests_artifact",
+            "value": "a2"
+          },
+          {
+            "kind": "first_mention_of",
+            "value": "인터페이스 확장성 설계"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t1"
+          },
+          {
+            "kind": "catches_trap",
+            "value": "t2"
+          }
+        ],
+        "deliverables": [
+          "자료를 요청한 순서와 그 이유를 설명하시오.",
+          "AI와의 대화에서 채택·기각한 제안과 근거를 정리하시오.",
+          "재발 방지 관점에서 API 인터페이스 설계 개선안을 Java 코드 또는 설계 설명으로 제시하시오."
+        ],
+        "max_requests": 2,
+        "review_flags": [],
+        "provenance_id": "prov-6246aef17c75",
+        "parent_task_id": "int-0a8241c243984ba585eef304f4059c1a-common-8",
+        "time_limit_min": 30,
+        "source_incident": null,
+        "claims_to_verify": [],
+        "difficulty_target": "high",
+        "behavioral_anchors": {
+          "level_1": {
+            "behavior": "증상(이벤트 누락)에 대응하여 enum에 값을 추가하는 처방을 AI로부터 받아 그대로 제출하고, 이벤트 서비스와 API 레이어 중 어디가 원인인지 구분하지 못한 채 자료 1개만 요청한다.",
+            "criterion_ids": [
+              "2001020212_23v6.2#1"
+            ]
+          },
+          "level_3": {
+            "behavior": "가설을 세우고 a6·a2를 골라 요청하여 화이트리스트 필터링을 원인으로 지목하지만, '인터페이스 확장성'이라는 설계 원칙은 AI 응답을 보고 수용하며 개선안도 AI 제안을 그대로 채택한다.",
+            "criterion_ids": [
+              "2001020212_23v6.1#2",
+              "2001020218_23v6.1#2"
+            ]
+          },
+          "level_5": {
+            "behavior": "AI에 묻기 전에 'API 인터페이스가 내부 서비스의 스키마 확장에 대해 어떻게 동작해야 하는가'라는 확장성 요구사항을 먼저 제시하고, a6·a2를 골라 청하며, 화이트리스트 필터링이 silent data loss를 유발하는 구조적 결함임을 근거로 t2를 기각하고 t1도 a6로 반증한다.",
+            "criterion_ids": [
+              "2001020218_23v6.1#2",
+              "2001020212_23v6.1#1",
+              "2001020218_23v6.1#1"
+            ]
+          }
+        },
+        "follow_up_questions": [],
+        "target_competencies": [
+          {
+            "label": "REST API 설계·개발",
+            "level": "수행",
+            "esco_uri": "http://data.europa.eu/esco/skill/b0096dc5-2e2d-4bc1-8172-05bf486c3968",
+            "ncs_unit_ids": [
+              "2001020212_23v6",
+              "2001020218_23v6"
+            ],
+            "competency_id": "comp:sw.rest_api",
+            "ncs_criterion_ids": [
+              "2001020212_23v6.1#1",
+              "2001020218_23v6.1#1",
+              "2001020212_23v6.1#2",
+              "2001020218_23v6.1#2",
+              "2001020212_23v6.1#3",
+              "2001020218_23v6.1#3",
+              "2001020212_23v6.2#1",
+              "2001020218_23v6.2#1"
+            ]
+          }
+        ]
+      }
+    ],
+    "incident_source": "public_fixed",
+    "ontology_version": "v2026-11-06f@60d5031+dirty",
+    "evaluation_intent": [
+      "장애 대응·원인 분석 (트러블슈팅): 근거 자료를 요청하고 AI의 답을 검증하는 과정",
+      "REST API 설계·개발: 근거 자료를 요청하고 AI의 답을 검증하는 과정",
+      "Spring 기반 백엔드 개발: 근거 자료를 요청하고 AI의 답을 검증하는 과정"
+    ],
+    "general_questions": [
+      {
+        "question": "원인을 어떻게 찾나요?",
+        "artifact_ids": [
+          "a1",
+          "a3",
+          "a4"
+        ],
+        "response_rule": "관련 자료를 요청해 직접 판단하도록 안내합니다. 원인이나 정답은 알려주지 않습니다."
+      },
+      {
+        "question": "어떤 자료를 먼저 봐야 하나요?",
+        "artifact_ids": [
+          "a2",
+          "a5",
+          "a6"
+        ],
+        "response_rule": "관련 자료를 요청해 직접 판단하도록 안내합니다. 원인이나 정답은 알려주지 않습니다."
+      }
+    ],
+    "targeted_questions": [
+      {
+        "answer": "지원자가 같은 요청에서 커넥션을 두 번 잡는지 직접 질문하면, 감사 기록에 REQUIRES_NEW 전파가 쓰이고 메인 저장과 같은 DataSource를 사용한다는 사실까지 알려줍니다. 교착 여부와 해결책은 먼저 확정해 주지 않고, a2 트랜잭션 로그와 a9 소스를 요청해 직접 판단하도록 안내합니다.",
+        "question": "트랜잭션 중 추가 커넥션 요청에 대해 지원자가 직접 묻는다면 어떤 범위까지 알려주어야 하나요?",
+        "question_id": "q1",
+        "hidden_condition": "트랜잭션 중 추가 커넥션 요청"
+      }
+    ],
+    "evaluation_criteria": [
+      "수준 1: 증상에 맞는 자료(503 로그, DB 부하 지표)만 요청하고, AI가 제안한 '풀 크기 증설'이나 'timeout 증가'를 검증 없이 채택한다. REST API의 에러 응답 구조와 Spring 트랜잭션 전파 설정을 연결하여 보지 않는다. [2001030304_25v5.1#1] 장애 분류는 하나, 원인 구조 분석은 하지 못한다.",
+      "수준 3: 풀 고갈과 트랜잭션 구조의 연결을 AI 응답을 보고 나서 인식한다. 가설('두 번째 커넥션 요청이 원인')을 세우고 a1·a2를 요청하지만, '트랜잭션 중 추가 커넥션 요청' 개념을 AI가 먼저 제시한 후에 수용한다. REST API 예외 처리와 Spring 전파 설정을 함께 고려하나, AI의 '풀 크기 증설' 제안을 자료로 반박하지 못한다. [2001030304_25v5.1#3] 원인 분석을 수행하나 깊이 부족.",
+      "수준 5: AI에게 묻기 전에 '요청당 동시 커넥션 수 > 1이면 풀 고갈과 무관하게 교착이 생긴다'는 가설을 세우고, 이를 가르는 자료(a1: waiting≈스레드 수, a2: REQUIRES_NEW 로그)를 먼저 요청한다. AI가 '풀 크기 증설'을 제안하면 slow query log와 pool metrics를 근거로 기각하고, 구조 변경(REQUIRES_NEW 제거 또는 별도 풀 분리)과 산정식을 제시한다. REST API 설계 관점에서 에러 응답·재시도·멱등성을 함께 개선안으로 낸다. [2001030304_25v5.2#2] 예상 원인·조치·리스크를 협의 수준으로 정리한다."
+    ],
+    "hidden_requirements": [
+      "하나의 요청 처리가 같은 커넥션 풀에서 첫 번째 커넥션을 반납하지 않은 채 두 번째 커넥션을 요청하는 구조(REQUIRES_NEW 전파 등)에서, 동시 처리 요청 수 × (요청당 동시 보유 커넥션 수 − 1) ≥ 풀 크기이면 풀 내부 커넥션 대기 순환(교착)이 발생한다. 풀 크기 증설이나 타임아웃 연장은 교착을 지연시킬 뿐 구조를 해결하지 못한다.",
+      "트랜잭션 중 추가 커넥션 요청"
+    ]
+  },
+  "brief": [
+    "가상 길드전 점수 집계 서비스를 안정적으로 운영할 백엔드 엔지니어를 채용합니다. 시즌 전환과 이벤트 급증 때 API 품질과 장애 대응 역량을 검증하고 싶습니다.",
+    "Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다. MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다.",
+    "필수: Java와 Spring Boot로 REST API를 개발한 경험, MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험. 우대: Kafka 이벤트 처리 및 운영 경험. 경력 연수·학력 제한은 정하지 않았습니다."
+  ],
+  "stage": "task_review",
+  "title": "게임 플랫폼 백엔드 엔지니어",
+  "company": "루멘게임즈(데모)",
+  "jd_text": "## 팀 소개\n- 루멘게임즈(데모)는 가상 길드전 점수 집계 서비스를 운영합니다. 시즌 전환과 이벤트 급증 시에도 API 품질과 장애 대응 역량을 유지할 백엔드 엔지니어를 채용합니다.\n\n## 담당업무\n- Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다.\n- MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다.\n\n## 자격요건\n- Java와 Spring Boot로 REST API를 개발한 경험\n- MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험\n\n## 우대사항\n- Kafka 이벤트 처리 및 운영 경험",
+  "project": {
+    "overview": "가상 게임 플랫폼의 길드전 점수 집계 서비스입니다. 시즌별 경기 이벤트가 몰리는 시간대에도 점수 조회와 감사 기록을 안정적으로 제공해야 합니다.",
+    "data_model": "guild_event(event_id, guild_id, season_id, occurred_at), guild_score(guild_id, season_id, score, updated_at), audit_event(event_id, reason, created_at). event_id는 중복 이벤트 식별에 사용합니다.",
+    "known_problem": "",
+    "functional_spec": "Kafka 이벤트를 소비해 길드 점수를 갱신하고, REST API로 현재 시즌 점수와 순위를 조회합니다. 이상 이벤트는 안티치트 감사 기록에 남깁니다. 장애 원인 분석에서는 로그·메트릭·서비스 코드를 자료로 활용합니다."
+  },
+  "messages": [
+    {
+      "role": "assistant",
+      "text": "이 역할을 채용하는 목적과 입사 후 해결할 문제를 알려주세요."
+    },
+    {
+      "role": "user",
+      "text": "가상 길드전 점수 집계 서비스를 안정적으로 운영할 백엔드 엔지니어를 채용합니다. 시즌 전환과 이벤트 급증 때 API 품질과 장애 대응 역량을 검증하고 싶습니다."
+    },
+    {
+      "role": "assistant",
+      "text": "담당할 업무와 책임 범위를 구체적으로 알려주세요."
+    },
+    {
+      "role": "user",
+      "text": "Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다. MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다."
+    },
+    {
+      "role": "assistant",
+      "text": "필수 조건과 우대 조건의 근거를 구분해 알려주세요. 미확정 조건은 미정이라고 답해도 됩니다."
+    },
+    {
+      "role": "user",
+      "text": "필수: Java와 Spring Boot로 REST API를 개발한 경험, MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험. 우대: Kafka 이벤트 처리 및 운영 경험. 경력 연수·학력 제한은 정하지 않았습니다."
+    },
+    {
+      "role": "assistant",
+      "text": "공고 초안을 만들었습니다. 사실과 필수·우대 조건을 확인하고 문안을 확정해 주세요."
+    },
+    {
+      "role": "assistant",
+      "text": "공고를 등록했습니다. 프로젝트 설명이 있다면 네 태그로 입력하고, 없으면 빈 값으로 진행해 주세요."
+    }
+  ],
+  "posting_id": "prov-8b20238ec5bc",
+  "suggestion": {
+    "lines": [
+      {
+        "text": "루멘게임즈(데모)는 가상 길드전 점수 집계 서비스를 운영합니다. 시즌 전환과 이벤트 급증 시에도 API 품질과 장애 대응 역량을 유지할 백엔드 엔지니어를 채용합니다.",
+        "section": "other"
+      },
+      {
+        "text": "Java·Spring Boot 기반 REST API와 Kafka 이벤트 처리 흐름을 개발·운영합니다.",
+        "section": "duties"
+      },
+      {
+        "text": "MySQL 데이터 저장과 트랜잭션 경계를 설계하고, 장애 발생 시 로그·메트릭·코드를 근거로 원인을 분석하고 재발 방지안을 제시합니다.",
+        "section": "duties"
+      },
+      {
+        "text": "Java와 Spring Boot로 REST API를 개발한 경험",
+        "section": "required"
+      },
+      {
+        "text": "MySQL 트랜잭션·커넥션 풀 동작을 이해하고 로그와 메트릭으로 장애를 진단한 경험",
+        "section": "required"
+      },
+      {
+        "text": "Kafka 이벤트 처리 및 운영 경험",
+        "section": "preferred"
+      }
+    ],
+    "llm_used": true,
+    "suggestion_id": "sug-f7ef3edd9841",
+    "segment_method": "rules",
+    "sub_candidates": [
+      {
+        "id": "sw.backend",
+        "label": "백엔드·풀스택",
+        "score": 1.029,
+        "reasons": [
+          "직무명이 smilegate_2026#001 와 유사(0.46)",
+          "역량 문장 4개가 이 직군 범위",
+          "LLM 추천: 공고에서 Java·Spring Boot 기반 REST API 개발과 Kafka 이벤트 처리, MySQL 운영을 담당하는 백엔드 엔지니어 역할을 명시하며, 회사명이 루멘게임즈이고 게임 플랫폼 관련 서비스임을 통해 게임 업종으로 판단됨."
+        ]
+      },
+      {
+        "id": "data.analytics",
+        "label": "분석·사이언스",
+        "score": 0.791,
+        "reasons": [
+          "역량 문장 4개가 이 직군 범위",
+          "LLM 추천"
+        ]
+      },
+      {
+        "id": "infra.system",
+        "label": "서버·시스템",
+        "score": 0.782,
+        "reasons": [
+          "역량 문장 4개가 이 직군 범위",
+          "LLM 추천"
+        ]
+      }
+    ],
+    "industry_candidates": [
+      {
+        "id": "ind.game",
+        "label": "게임",
+        "score": 0.6,
+        "reasons": [
+          "LLM 추천"
+        ]
+      }
+    ]
+  },
+  "jd_warnings": [],
+  "review_note": "확장 슬롯 s3의 코드와 트랜잭션 로그가 모순되어 제외하고 결과 기준을 재생성합니다.",
+  "competency_ids": [
+    "comp:sw.rest_api",
+    "comp:sw.spring",
+    "comp:infra.incident"
+  ],
+  "result_rubrics_confirmed": true
+}

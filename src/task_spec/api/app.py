@@ -14,9 +14,10 @@ from langgraph.graph.state import CompiledStateGraph
 from task_spec.api.deps import PostingsContext
 from task_spec.api.errors import install_error_handlers
 from task_spec.api.launcher import RunLauncher
-from task_spec.api.routers import health, postings, runs, ui
+from task_spec.api.routers import health, interviews, postings, runs, ui
 from task_spec.config import Settings, get_settings
 from task_spec.graph import build_graph, make_checkpointer
+from task_spec.interview_store import InterviewStore
 from task_spec.llm.factory import build_llm_client
 from task_spec.logging_setup import configure_logging
 from task_spec.nodes.ingest import FileIngestor
@@ -56,6 +57,10 @@ def create_app(
         common_store = await CommonTaskStore.open(
             app.state.settings.database_url.get_secret_value()
         )
+        interview_store = await InterviewStore.open(
+            app.state.settings.database_url.get_secret_value()
+        )
+        app.state.interview_store = interview_store
         app.state.postings = PostingsContext(store=store, lists=lists, llm=llm, prompts=prompts)
         pseudonymizer = RulePseudonymizer(app.state.settings.data_dir)
         await pseudonymizer.warm_up()  # Kiwi 모델 로드(수 초)를 첫 요청이 아니라 기동 때
@@ -84,6 +89,7 @@ def create_app(
                 await app.state.ontology.close()
                 await store.close()
                 await common_store.close()
+                await interview_store.close()
 
     app = FastAPI(title="task-spec", lifespan=lifespan)
     if settings is not None:
@@ -96,6 +102,8 @@ def create_app(
     install_error_handlers(app)
     app.include_router(runs.router)
     app.include_router(postings.router)
+    app.include_router(interviews.router)
+    app.include_router(interviews.handoff_router)
     app.include_router(health.router)
     app.include_router(ui.router)
     return app

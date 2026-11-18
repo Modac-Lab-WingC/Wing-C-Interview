@@ -1,0 +1,26 @@
+{
+  "interview_id": "int-0a8241c243984ba585eef304f4059c1a",
+  "revision": 1,
+  "spec": null,
+  "brief": [],
+  "stage": "brief",
+  "title": "게임 플랫폼 백엔드 엔지니어",
+  "company": "루멘게임즈(데모)",
+  "jd_text": null,
+  "project": {
+    "overview": "",
+    "data_model": "",
+    "known_problem": "",
+    "functional_spec": ""
+  },
+  "messages": [
+    {
+      "role": "assistant",
+      "text": "이 역할을 채용하는 목적과 입사 후 해결할 문제를 알려주세요."
+    }
+  ],
+  "posting_id": null,
+  "review_note": null,
+  "competency_ids": [],
+  "result_rubrics_confirmed": false
+}

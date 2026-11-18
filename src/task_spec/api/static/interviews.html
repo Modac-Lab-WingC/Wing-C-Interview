@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>채용담당자 인터뷰</title>
+<link rel="stylesheet" href="app.css">
+<style>
+.interview {max-width:960px;margin:auto;display:grid;gap:16px}
+.panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--r-box);padding:20px;display:grid;gap:12px}
+.session-heading {flex-wrap:wrap}
+.session-heading .tag {min-width:0;white-space:normal;overflow-wrap:anywhere}
+.session-body {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start}
+@media (min-width:740px) {.session-body.with-checklist {grid-template-columns:minmax(0,1fr) minmax(220px,32%)}}
+.chat {display:grid;gap:8px;max-height:360px;overflow:auto;padding:3px}
+.bubble {padding:10px 12px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--sunk)}
+.bubble.user {margin-left:15%;background:var(--accent-soft)}
+.bubble.assistant {margin-right:15%}
+.chat-controls {border:0;margin:0;padding:0;min-width:0}
+.chat-controls legend {padding:0;margin-bottom:6px;font-size:13px;font-weight:700}
+.reply-hint {font-size:13px;color:var(--muted)}
+.reply-options {display:grid;gap:6px}
+.reply-options .btn {min-height:44px;text-align:left;overflow-wrap:anywhere}
+.reply-options .btn:hover {background:var(--accent-soft)}
+.chat-controls .actions .btn {min-height:44px}
+.answer-checklist {padding:12px;border:1px solid var(--line);border-radius:var(--r-box);background:var(--sunk)}
+.answer-checklist summary {cursor:pointer;font-weight:700}
+.selected-posting {overflow-wrap:anywhere}
+.selected-posting summary {cursor:pointer;font-weight:700}
+.selected-posting .review {max-height:240px;overflow:auto;margin-top:6px}
+.checklist-items h3 {font-size:13px;margin-top:12px}
+.checklist-items ul {display:grid;gap:8px;list-style:none;margin:6px 0 0;padding:0}
+.checklist-items li {padding:8px 10px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--surface);overflow-wrap:anywhere}
+.checklist-items li[aria-current] {border-color:var(--accent);background:var(--accent-soft)}
+.checklist-items p {white-space:pre-wrap;font-size:13px}
+.checklist-items small {display:block;color:var(--muted)}
+.checklist-items [data-status="saved"] {color:var(--ok)}
+.inline {display:flex;gap:8px;align-items:center}.inline input {flex:1}
+.review {white-space:pre-wrap;background:var(--sunk);padding:12px;border-radius:8px}
+.choice-list {display:grid;gap:6px}.choice-list label {display:flex;gap:8px;align-items:center}
+.actions {display:flex;gap:8px;flex-wrap:wrap}
+.rubric-editor {display:grid;gap:14px}
+.rubric-card,.criterion-card {border:1px solid var(--line);border-radius:8px;padding:14px}
+.rubric-card {display:grid;gap:10px}
+.criterion-card {display:grid;gap:8px}
+.criterion-card legend {padding:0 6px;font-weight:600}
+.rubric-total {margin:0;font-weight:600;color:var(--risk)}
+.rubric-total.ok {color:var(--ok)}
+</style>
+<script src="interviews.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="brand"><div class="brand-mark">면접</div><div><h1>채용담당자 인터뷰</h1><small>공고와 과제 조건을 확인하고 평가팀에 명세를 전달합니다</small></div></div><div class="top-meta"><a class="tag" href="/ui/">기존 과제 작업대</a></div></header>
+<main class="interview">
+  <section class="panel" id="start-panel"><h2>새 인터뷰</h2><form id="start-form" class="stack"><label class="field">회사<input id="company" type="text" required maxlength="200"></label><label class="field">직무명<input id="title" type="text" required maxlength="300"></label><button class="btn primary" type="submit">시작</button></form></section>
+  <section class="panel" id="session-panel" hidden>
+    <div class="inline session-heading"><h2>인터뷰 진행</h2><span class="tag mono" id="session-id"></span></div>
+    <p id="status" role="status"></p>
+    <details class="selected-posting" id="selected-posting" hidden>
+      <summary id="posting-summary"></summary>
+      <p class="review" id="posting-description"></p>
+    </details>
+    <div class="session-body" id="session-body">
+      <div id="content"></div>
+      <details class="answer-checklist" id="answer-checklist" hidden>
+        <summary>답변 체크리스트</summary>
+        <div class="checklist-items" id="checklist-items"></div>
+      </details>
+    </div>
+    <div id="revision-actions" class="actions"></div>
+  </section>
+</main>
+</body>
+</html>

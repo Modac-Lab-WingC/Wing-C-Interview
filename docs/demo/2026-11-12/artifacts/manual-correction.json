@@ -1,0 +1,17 @@
+[
+  {
+    "artifact_id": "a1",
+    "before_matches": 8,
+    "after_matches": 0
+  },
+  {
+    "artifact_id": "a2",
+    "before_matches": 1,
+    "after_matches": 0
+  },
+  {
+    "artifact_id": "a4",
+    "before_matches": 0,
+    "after_matches": 0
+  }
+]

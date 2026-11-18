@@ -144,6 +144,7 @@ seg(["pm-text", "pm-id"], ["posting-text-pane", "posting-id-pane"], (i) => {
 
 let searchTimer = null;
 let searchSeq = 0;
+let startingInterview = false;
 async function searchPostings() {
   posting.searched = true;
   const seq = ++searchSeq;
@@ -162,20 +163,44 @@ function renderHits(hits) {
   const ul = $("#posting-hits");
   ul.innerHTML = hits
     .map(
-      (h, i) => `<li><button type="button" data-i="${i}" aria-pressed="${posting.picked && posting.picked.id === h.posting_id}">
+      (h, i) => `<li><button type="button" data-i="${i}">
         <span class="hit-name">${esc(postingName(h))}</span>
-        <span class="hit-meta"><span class="src">${h.source === "provisional" ? "임시 공고" : h.in_pilot ? "시범" : "온톨로지"}</span><span>${esc([h.sub, h.industry_id].filter(Boolean).join(" · "))}</span><span class="mono">${esc(h.posting_id)}</span></span>
-      </button></li>`,
+        <span class="hit-meta"><span class="src">문항 출제</span><span>${h.source === "provisional" ? "임시 공고" : h.in_pilot ? "시범" : "온톨로지"}</span><span>${esc([h.sub, h.industry_id].filter(Boolean).join(" · "))}</span></span>
+      </button><button type="button" class="link-btn hit-resume" data-resume="${i}" aria-pressed="${posting.picked?.id === h.posting_id}" aria-label="${esc(postingName(h))} 이력서 평가에 사용">이력서 평가에 사용</button></li>`,
     )
     .join("");
   ul.querySelectorAll("button[data-i]").forEach((b) =>
+    b.addEventListener("click", () => startPostingInterview(hits[Number(b.dataset.i)].posting_id, b)),
+  );
+  ul.querySelectorAll("button[data-resume]").forEach((b) =>
     b.addEventListener("click", () => {
-      const h = hits[Number(b.dataset.i)];
+      const h = hits[Number(b.dataset.resume)];
       pickPosting({ id: h.posting_id, label: postingName(h), meta: [h.sub, h.industry_id].filter(Boolean).join(" · ") });
-      ul.querySelectorAll("button[data-i]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      ul.querySelectorAll("button[data-resume]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     }),
   );
 }
+async function startPostingInterview(postingId, button) {
+  if (startingInterview) return;
+  startingInterview = true;
+  button.disabled = true;
+  const msg = $("#search-msg");
+  say(msg, "문항 출제 대화를 여는 중…");
+  try {
+    const { interview_id } = await api("POST", "/interviews", { json: { posting_id: postingId } });
+    location.assign(`interviews.html?${new URLSearchParams({ interview: interview_id })}`);
+  } catch (error) {
+    say(msg, error.message, "err");
+    button.disabled = false;
+    startingInterview = false;
+  }
+}
+window.addEventListener("pageshow", () => {
+  if (!startingInterview) return;
+  startingInterview = false;
+  $("#posting-hits").querySelectorAll("button[data-i]:disabled").forEach((button) => { button.disabled = false; });
+  say($("#search-msg"), "");
+});
 function pickPosting(p) {
   posting.picked = p;
   rememberLabel(p.id, p.label);
@@ -185,7 +210,7 @@ function pickPosting(p) {
   $("#unpick").addEventListener("click", () => {
     posting.picked = null;
     box.hidden = true;
-    $("#posting-hits").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", "false"));
+    $("#posting-hits").querySelectorAll("button[data-resume]").forEach((x) => x.setAttribute("aria-pressed", "false"));
     $("#posting-q").focus();
   });
 }

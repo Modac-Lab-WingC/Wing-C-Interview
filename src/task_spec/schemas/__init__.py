@@ -36,6 +36,7 @@ from task_spec.schemas.domain import (
     VerifyTarget,
 )
 from task_spec.schemas.draft import (
+    DraftInterviewTaskInput,
     DraftSlotInput,
     DraftSlotOutput,
     DraftTaskInput,
@@ -56,6 +57,7 @@ from task_spec.schemas.ingest import (
     ExtractedSection,
     SectionHeader,
 )
+from task_spec.schemas.interview_incident import IncidentInterviewInput, IncidentInterviewOutput
 from task_spec.schemas.judge_overlap import JudgeOverlapInput, JudgeOverlapOutput, OverlapVerdict
 from task_spec.schemas.postings import (
     AnalyzedLine,
@@ -103,7 +105,27 @@ from task_spec.schemas.verify_overlap import (
     VerifyVerdict,
 )
 
+
+def __getattr__(name: str):
+    if name in {
+        "JDDraftInput",
+        "JDDraftOutput",
+        "ResultRubricDraftInput",
+        "ResultRubricDraftOutput",
+    }:
+        from task_spec import interviews
+
+        return getattr(interviews, name)
+    raise AttributeError(name)
+
+
 __all__ = [
+    "IncidentInterviewInput",
+    "IncidentInterviewOutput",
+    "JDDraftInput",
+    "JDDraftOutput",
+    "ResultRubricDraftInput",
+    "ResultRubricDraftOutput",
     "SlotAssignment",
     "OverlapVerdict",
     "SlotQuestionsInput",
@@ -132,6 +154,7 @@ __all__ = [
     "VerifyBrief",
     "DraftSlotInput",
     "DraftSlotOutput",
+    "DraftInterviewTaskInput",
     "DraftTaskInput",
     "DraftTaskInputV2",
     "PublicIncident",

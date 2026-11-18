@@ -1,0 +1,21 @@
+{
+  "final_approved_revision_18": true,
+  "final_is_latest_listed_revision": true,
+  "older_revision_14_is_preserved": true,
+  "ontology_version_matches": true,
+  "fixed_incident_selected": true,
+  "targeted_answer_confirmed": true,
+  "contradictory_slot_removed": true,
+  "one_rubric_per_task": true,
+  "rubric_points_100_each": true,
+  "source_literals_removed": true,
+  "stale_warning_removed": true,
+  "s1_atomicity_preserved": true,
+  "candidate_no_hidden_keys": true,
+  "candidate_materials_metadata_only": true,
+  "requested_material_matches_spec": true,
+  "report_rubrics_match_full": true,
+  "assigned_slot_view_available": true,
+  "unauthorized_request_denied": true,
+  "missing_revision_denied": true
+}
