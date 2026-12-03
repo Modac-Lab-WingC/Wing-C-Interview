@@ -30,15 +30,6 @@ CREATE TABLE IF NOT EXISTS public.evaluation_spec (
 );
 ALTER TABLE public.recruiter_interview ADD COLUMN IF NOT EXISTS ui_drafts jsonb NOT NULL DEFAULT '{}';
 ALTER TABLE public.recruiter_interview ADD COLUMN IF NOT EXISTS draft_revision integer NOT NULL DEFAULT 0;
-CREATE TABLE IF NOT EXISTS public.interview_success_trace (
-    id text PRIMARY KEY,
-    interview_id text NOT NULL REFERENCES public.recruiter_interview(id) ON DELETE CASCADE,
-    context_sha256 text NOT NULL,
-    record jsonb NOT NULL,
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS interview_success_trace_context
-ON public.interview_success_trace (interview_id, context_sha256, created_at DESC);
 """
 
 
@@ -149,32 +140,3 @@ class InterviewStore:
                 (interview_id, revision),
             )
             return await cur.fetchone()
-
-    async def success_trace(self, interview_id: str, context_sha256: str) -> dict[str, Any] | None:
-        async with self.pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                "SELECT record FROM public.interview_success_trace "
-                "WHERE interview_id = %s AND context_sha256 = %s ORDER BY created_at DESC, id DESC LIMIT 1",
-                (interview_id, context_sha256),
-            )
-            row = await cur.fetchone()
-        return row["record"] if row else None
-
-    async def save_success_trace(
-        self, interview_id: str, revision: int, context_sha256: str, record: dict[str, Any]
-    ) -> bool:
-        # 도출한 연결은 별도 기록으로만 추가한다. 승인 스냅샷·업무 판본·원문을 바꾸지 않는다.
-        async with self.pool.connection() as conn, conn.transaction():
-            cur = await conn.execute(
-                "SELECT revision FROM public.recruiter_interview WHERE id = %s FOR UPDATE",
-                (interview_id,),
-            )
-            row = await cur.fetchone()
-            if row is None or row[0] != revision:
-                return False
-            await conn.execute(
-                "INSERT INTO public.interview_success_trace (id, interview_id, context_sha256, record) "
-                "VALUES (%s, %s, %s, %s)",
-                (f"trace-{uuid.uuid4().hex}", interview_id, context_sha256, Jsonb(record)),
-            )
-        return True

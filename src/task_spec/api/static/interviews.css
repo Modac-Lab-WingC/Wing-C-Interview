@@ -123,7 +123,6 @@
 @media(max-width:600px){.review-facts,.review-answer-part{grid-template-columns:1fr;gap:8px}.review-facts dd+dt{margin-top:10px}#content .review-document>header h3{font-size:18px}.review-section{gap:18px}.review-document{gap:24px}.review-answer-part+.review-answer-part{margin-top:4px}}
 
 /* 성공 조건별 원문 근거와 실제 채점 결과 */
-.success-trace { border:1px solid var(--line); border-radius:var(--r-box); padding:20px; margin-block:20px; background:var(--sunk); }
 .trace-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
 .trace-heading h3 { font-size:17px; }
 .trace-heading p,.trace-build { font-size:13px; color:var(--muted); margin-top:8px; }
@@ -155,7 +154,6 @@
 .trace-run.pass { color:var(--ok); }
 .trace-run.fail { color:var(--risk); }
 @media (max-width:680px) {
-  .success-trace { padding:16px; }
   .trace-heading { flex-direction:column; }
   .trace-condition h4 { flex-basis:100%; }
   .trace-test th,.trace-test td { padding-inline:4px; }

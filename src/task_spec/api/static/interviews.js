@@ -7,7 +7,6 @@ const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 let state=null, activeStep=0, loadedId=null, submitting=false, composing=false, advanceHandler=null;
 let drafts={}, draftRevision=0, draftVersion=0, savedVersion=0, draftTimer, saving=null, saveError="";
 let failedChatMessage=null, postingOptions=null, competencyOptions=null;
-let successTraceSequence=0;
 const answerHints=new Map();
 const checkLabels={grounding:"주장별 근거",causality:"원인과 조치의 연결",correct_solution:"올바른 해법",alternatives:"대안 인정 조건",trap_discrimination:"함정의 실패 조건",verification:"검증 방법"};
 const checkStatus={pass:"대조 충족",fail:"수정 필요",needs_information:"추가 확인 필요"};
@@ -238,38 +237,7 @@ function render() {
   renderChrome(); advanceHandler=null;
   if(!state) return;
   [renderBrief,renderPosting,renderConversation,renderTrap,renderSuccess,renderCaseReview,renderCompetencies,renderTaskReview,renderApproval][activeStep]();
-  mountSuccessTrace();
   renderControls();
-}
-function mountSuccessTrace() {
-  const sequence=++successTraceSequence;
-  if(!window.InterviewSuccessTrace || state?.incident_source!=="known_problem" || ![5,7,8].includes(activeStep)) return;
-  const anchor=activeStep===5 ? $(".review-document") : activeStep===7 ? $(".task-summary") : $(".approval-summary");
-  if(!anchor) return;
-  const panel=document.createElement("section");panel.id="success-trace";panel.className="success-trace";
-  anchor.insertAdjacentElement("afterend",panel);
-  const current=()=>sequence===successTraceSequence && panel.isConnected;
-  const edited=()=>caseEdited() || upstreamChange()>=0;
-  async function load(link=false,refresh=false) {
-    if(edited()) {panel.innerHTML=window.InterviewSuccessTrace.stale();return;}
-    panel.setAttribute("aria-busy","true");
-    panel.innerHTML=`<h3>성공 조건과 검증 근거</h3><p role="status">${link ? "성공 조건을 과제 검사와 연결하고 있습니다…" : "현재 답안의 근거와 실행 기록을 확인하고 있습니다…"}</p>`;
-    try {
-      const data=await api(link ? "POST" : "GET",path("/success-trace"),link ? {revision:state.revision,refresh} : undefined);
-      if(!current()) return;
-      if(edited()) {panel.innerHTML=window.InterviewSuccessTrace.stale();return;}
-      if(data.revision!==state.revision) throw new Error("다른 화면에서 인터뷰가 변경되었습니다. 작성 중인 내용을 보관한 뒤 인터뷰를 다시 열어 주세요.");
-      panel.innerHTML=window.InterviewSuccessTrace.render(data);
-      panel.querySelector('[data-trace-refresh]')?.addEventListener("click",()=>load());
-      panel.querySelector('[data-trace-link]')?.addEventListener("click",()=>load(true,data.linked));
-      if(!link && activeStep===7 && state.stage==="task_review" && data.can_link && !data.linked) await load(true);
-    } catch(error) {
-      if(!current()) return;
-      panel.innerHTML=`<h3>성공 조건과 검증 근거</h3><p class="source-note" role="status">${esc(error.message)}</p><button type="button" class="link-btn" data-trace-action>다시 확인</button>`;
-      panel.querySelector("button").addEventListener("click",()=>load(link,refresh));
-    } finally {if(current()) panel.removeAttribute("aria-busy");}
-  }
-  load();
 }
 function unavailable(text) { $("#content").innerHTML=`<div class="empty-state"><h3>앞 단계의 내용이 필요합니다</h3><p>${esc(text)}</p><p class="source-note">상단에서 원하는 단계를 눌러 입력한 내용을 확인할 수 있습니다.</p></div>`; }
 async function revise(target) { state=await api("POST",path("/revise"),{target,note:"이전 단계에서 작성한 내용 반영",revision:state.revision}); }
@@ -500,8 +468,6 @@ function syncCaseReview() {
   if(activeStep!==5) return;
   const edited=caseEdited(), validate=$("#validate-incident"), notice=$("#validation-stale");
   if(notice) notice.hidden=!edited;
-  const trace=$("#success-trace");
-  if(edited && trace && window.InterviewSuccessTrace) trace.innerHTML=window.InterviewSuccessTrace.stale();
   if(validate) {
     validate.hidden=state.stage==="approved" || (!edited && !!state.answer_validation?.passed);
     validate.disabled=submitting || state.stage==="approved" || upstreamChange()>=0 || !!state.answer_questions?.length;
@@ -657,22 +623,10 @@ function renderTaskReview() {
 function renderApproval() {
   if(!state.spec) return unavailable("과제 검토를 마치면 승인할 내용을 확인할 수 있습니다.");
   const approved=state.stage==="approved";
-  const codingReady=state.spec.common_task.task_kind==="feature" && state.spec.common_task.template_id;
-  form(`${approved ? '<div class="approval-complete"><h3>명세 승인 완료</h3><p>코딩 과제를 생성한 뒤 빌드 화면에서 시작 코드와 테스트를 검토하세요.</p></div>' : ''}<dl class="approval-summary"><dt>채용 공고</dt><dd>${esc(state.title?.startsWith(state.company) ? state.title : `${state.company} · ${state.title}`)}</dd><dt>사례</dt><dd>${esc(state.incident_confirmed?.title || state.incident_draft?.title)}</dd><dt>평가 역량</dt><dd>${(state.competency_ids || []).map(id=>esc(competencyOptions?.competencies.find(c=>c.competency_id===id)?.label || state.spec.common_task.target_competencies.find(c=>c.competency_id===id)?.label || "선택한 역량")).join(" · ")}</dd><dt>과제</dt><dd>${esc(state.spec.common_task.title)}</dd></dl>${approved ? `<p class="source-note">승인된 판본은 수정할 수 없습니다. 상단 단계를 눌러 검토 내용을 확인할 수 있습니다.</p>` : `<section class="review-signoff">${checkbox("approval-ack","사례·과제·기준 답안을 검토했고, 이 판본으로 평가를 진행합니다.")}${input("approver","승인자 이름",{required:true,type:"text",maxlength:200})}<p class="source-note">승인하면 현재 판본이 고정됩니다.</p></section>`}`,async()=>{
+  form(`${approved ? '<div class="approval-complete"><h3>명세 승인 완료</h3></div>' : ''}<dl class="approval-summary"><dt>채용 공고</dt><dd>${esc(state.title?.startsWith(state.company) ? state.title : `${state.company} · ${state.title}`)}</dd><dt>사례</dt><dd>${esc(state.incident_confirmed?.title || state.incident_draft?.title)}</dd><dt>평가 역량</dt><dd>${(state.competency_ids || []).map(id=>esc(competencyOptions?.competencies.find(c=>c.competency_id===id)?.label || state.spec.common_task.target_competencies.find(c=>c.competency_id===id)?.label || "선택한 역량")).join(" · ")}</dd><dt>과제</dt><dd>${esc(state.spec.common_task.title)}</dd></dl>${approved ? `<p class="source-note">승인된 판본은 수정할 수 없습니다. 상단 단계를 눌러 검토 내용을 확인할 수 있습니다.</p>` : `<section class="review-signoff">${checkbox("approval-ack","사례·과제·기준 답안을 검토했고, 이 판본으로 평가를 진행합니다.")}${input("approver","승인자 이름",{required:true,type:"text",maxlength:200})}<p class="source-note">승인하면 현재 판본이 고정됩니다.</p></section>`}`,async()=>{
     const result=await api("POST",path("/approve"),{reviewer:values().approver,revision:state.revision});
     state=await api("GET",path());state.approved_revision=result.revision;
   });
-  if(approved && codingReady) {
-    const button=document.createElement("button");button.type="button";button.className="btn primary";button.textContent="코딩 과제 생성";button.setAttribute("data-build","");
-    button.addEventListener("click",async()=>{
-      button.disabled=true;
-      try {
-        const result=await api("POST",path("/builds"),{revision:state.revision});
-        location.href=result.url;
-      } catch(error) {showError(error);button.disabled=false;}
-    });
-    $("#content").append(button);
-  }
 }
 
 const postingQuery = $("#posting-query");
