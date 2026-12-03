@@ -1,5 +1,9 @@
 # templates — 시작 코드 템플릿 (스택별 · 버전 고정)
 
+> 이 레포에는 각 템플릿의 `manifest.yaml` 과 `CURRENT` 만 남아 있습니다 — 기능형 명세 생성이 실패 사유·조절값 이름을 참고할 때 읽습니다.
+> 아래의 `project/`·`hidden/`(시작 코드·채점 하네스)와 빌드 검증 설명은 원본 과제 생성 레포(Wing-C-Assignment) 기준입니다.
+
+
 설계: `docs/design/starter-templates.md` §3·§6.1, `docs/design/spec-to-code.md` §4.1. 레지스트리·점검: `src/task_spec/starter/templates.py`.
 
 ```

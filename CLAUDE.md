@@ -1,4 +1,4 @@
-# P1 과제 명세 생성 (make_task) — CLAUDE.md
+# 채용 인터뷰·과제 명세 (Wing-C-Interview) — CLAUDE.md
 
 > 항상 로드되는 **규칙·불변식** SSOT. 구현 사연·파일 열거는 넣지 않는다.
 > 설계 출처: 온톨로지 레포 `JangYunSeong/job-competency-ontology` 이슈 #59(레포 분리 가이드라인)
@@ -61,8 +61,7 @@ LangGraph StateGraph (src/task_spec/graph) + AsyncPostgresSaver
    겹침 = LLM 판정(근거 주장 필수) + 규칙 합침 + 사람(겹침 낮추기·되돌리기) [확정: 2026-11-04].
 6. **역할(참여/주도/설계)은 칸 위치로 규칙 판정**한다. LLM 에 맡기지 않는다. 규칙표: pipeline-graph 스킬 "역할 규칙".
 7. **프롬프트는 코드에 문자열로 박지 않는다.** `prompts/<task>/vN.md` + `CURRENT`. 기존 vN 은 수정 금지(새 버전 추가).
-   `CURRENT` 변경은 평가 통과 후에만. 예외: 시작 코드 빌드 생성기(`gen_*` 와 스택별 `_react`·`_py`, `plan_contract`)는
-   새 vN 을 만들면 같은 변경에서 `CURRENT` 를 올리고 `PROMOTIONS.md` 에 근거와 첫 평가(다음 알파)를 적는다 [확정: 2026-11-09 사용자].
+   `CURRENT` 변경은 평가 통과 후에만.
 8. **모든 LLM 산출물에 provenance**: `prompt_id@version+hash`, 모델·설정, few-shot 예시 id, `ontology_version`.
 9. **승인은 LangGraph `interrupt()`** 로만 받는다. API 는 resume 만 한다.
 
@@ -90,4 +89,4 @@ data/            git 밖 — raw/ pseudonymized/ runs/ ontology/<version>/
 - 이슈·PR 은 GitHub(`gh`) — `github-issue`, `github-pr` 에이전트.
 - 코드 변경 후 `uv run pytest -q` (단위). Postgres 통합 테스트는 `-m pg` (`TEST_DATABASE_URL` 필요).
   실제 LLM API 스모크는 `-m llm` — 비용이 들므로 프롬프트·llm 변경 때만, 가상 텍스트로.
-- 레포: `JangYunSeong/Wing-C-Assignment` (private, 옛 이름 `p1-task-spec`). 원격은 ssh(`git@github.com:JangYunSeong/Wing-C-Assignment.git`).
+- 레포: `Modac-Lab-WingC/Wing-C-Interview` — 과제 명세 서비스(`Wing-C-Assignment`)를 바탕으로 채용담당자 인터뷰를 더했다. 명세 생성까지만 있고 시작 코드 빌드·전달·채점은 없다.
