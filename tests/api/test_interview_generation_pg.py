@@ -25,7 +25,6 @@ from task_spec.spec.draft import DraftResult
 from task_spec.spec.incidents import load_incidents
 from task_spec.spec.slots import SlotsResult
 from task_spec.spec.store import CommonTaskStore
-from task_spec.starter.store import PgBuildStore
 from tests.api.conftest import make_settings
 from tests.api.test_interview_incident import (
     PROJECT,
@@ -92,9 +91,7 @@ async def test_confirmed_incident_generation_to_handoff(
         settings=make_settings(tmp_path, evaluation_service_token=SecretStr("test-service-token"))
     )
     common_store = await CommonTaskStore.open(test_db_url)
-    builds = await PgBuildStore.open(test_db_url)
     app.state.common_store = common_store
-    app.state.builds = builds
     app.state.ontology = ontology
     app.state.interview_store = store
     backend = FakeBackend().push(Completion(complete_output().model_dump_json()))
@@ -182,10 +179,6 @@ async def test_confirmed_incident_generation_to_handoff(
             assert data["spec"]["common_task"]["source_incident"].startswith("pub:sw.backend:")
             assert data["spec"]["general_questions"][0]["artifact_ids"]
             assert "result_rubrics" not in data["spec"]
-            before_approval = await client.post(
-                f"/interviews/{interview_id}/builds", json={"revision": data["revision"]}
-            )
-            assert before_approval.status_code == 409
             original_common_id = data["spec"]["common_task"]["task_id"]
             edited = {**data["spec"]["common_task"], "title": "담당자가 수정한 코딩 과제"}
             revised = await client.post(
@@ -220,32 +213,6 @@ async def test_confirmed_incident_generation_to_handoff(
                 json={"reviewer": "가상 담당자", "revision": answered.json()["revision"]},
             )
             assert approved.status_code == 200, approved.text
-            queued = await client.post(
-                f"/interviews/{interview_id}/builds",
-                json={"revision": answered.json()["revision"] + 1},
-            )
-            assert queued.status_code == 202, queued.text
-            assert queued.json()["created"] and queued.json()["status"] == "pending"
-            stored_task = await builds.task(data["spec"]["common_task"]["task_id"])
-            assert stored_task.title == "담당자가 수정한 코딩 과제"
-            assert stored_task.feature_seed is not None
-            duplicate = await client.post(
-                f"/interviews/{interview_id}/builds",
-                json={"revision": answered.json()["revision"] + 1},
-            )
-            assert duplicate.status_code == 202 and not duplicate.json()["created"]
-            assert duplicate.json()["build_id"] == queued.json()["build_id"]
-            async with store.pool.connection() as conn:
-                await conn.execute(
-                    "UPDATE public.common_task_build SET status='review' WHERE id=%s",
-                    (queued.json()["build_id"],),
-                )
-            completed_retry = await client.post(
-                f"/interviews/{interview_id}/builds",
-                json={"revision": answered.json()["revision"] + 1},
-            )
-            assert completed_retry.status_code == 202 and not completed_retry.json()["created"]
-            assert completed_retry.json()["build_id"] == queued.json()["build_id"]
             handoff = await client.get(
                 f"/evaluation/specs/{interview_id}/revisions/{answered.json()['revision']}",
                 headers={"Authorization": "Bearer test-service-token"},
@@ -285,10 +252,6 @@ async def test_confirmed_incident_generation_to_handoff(
                     "DELETE FROM public.evaluation_spec WHERE interview_id = %s", (interview_id,)
                 )
                 await conn.execute(
-                    "DELETE FROM public.common_task_build WHERE common_id IN (SELECT id FROM public.common_task WHERE prompt_ref = %s)",
-                    (f"interview:{interview_id}",),
-                )
-                await conn.execute(
                     "DELETE FROM public.common_task WHERE prompt_ref = %s",
                     (f"interview:{interview_id}",),
                 )
@@ -296,6 +259,5 @@ async def test_confirmed_incident_generation_to_handoff(
                     "DELETE FROM public.recruiter_interview WHERE id = %s", (interview_id,)
                 )
         await store.close()
-        await builds.close()
         await common_store.close()
         await ontology.close()

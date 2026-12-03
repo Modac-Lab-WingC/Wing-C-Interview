@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
+from typing import Any
 
 import pytest
 
 from task_spec.interviews import InterviewSpec, ProjectTags, TargetedQuestion
 from task_spec.llm import LLMClient
+from task_spec.schemas import TaskItem
 from task_spec.schemas.interview_answer import TargetedAnswerDraftOutput
 from task_spec.spec.incidents import incident_block
 from tests.api.test_interview_incident import (
@@ -23,7 +25,52 @@ from tests.api.test_interview_incident import (
     success_step,
 )
 from tests.api.test_interview_incident import session as session
-from tests.starter.test_plan_contract import _task
+from tests.spec.test_feature import _skeleton
+
+
+def _task(**over: Any) -> TaskItem:
+    base = _skeleton().model_dump()
+    base |= {
+        "title": "가상 주문 상태 변경 이력 추가",
+        "scenario": "가상의 물류 회사가 주문 상태 변경마다 이력을 남기려 한다.",
+        "requirements": [
+            {"req_id": "r1", "text": "상태 변경 요청마다 이력을 남긴다"},
+            {"req_id": "r2", "text": "이력을 최신순으로 조회한다"},
+        ],
+        "acceptance_public": [
+            {"ac_id": "p1", "text": "성공한 변경 1건이면 이력 1건"},
+            {"ac_id": "p2", "text": "조회 결과는 최신순"},
+        ],
+        "deliverables": ["핵심 구현", "테스트", "설계 메모"],
+        "traps": [
+            {
+                "trap_id": "t1",
+                "description": "요청 하나가 연결을 둘 쥐지 않는다",
+                "why_ai_fails": "기록을 별도 단위로 즉시 쓴다",
+            }
+        ],
+        "acceptance_hidden": [
+            {"ac_id": "h1", "trap_id": "t1", "text": "동시 요청에서 모두 정상 응답"}
+        ],
+        "artifacts": [
+            {
+                "artifact_id": "a1",
+                "title": "운영 설정",
+                "content": "pool: 8\nthreads: 32",
+                "role": "key",
+            }
+        ],
+        "clarifications": [
+            {
+                "clarification_id": "c1",
+                "topic": "피크 요청량",
+                "answer": "마감 직전 동시 요청은 최대 32건입니다.",
+                "reveals": ["t1"],
+            }
+        ],
+    }
+    base |= over
+    return TaskItem.model_validate(base)
 
 
 @pytest.mark.parametrize(
