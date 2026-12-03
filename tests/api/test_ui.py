@@ -24,41 +24,11 @@ async def test_ui_serves_only_listed_files(make_client: AppFactory) -> None:
     assert flow.status_code == 200 and "javascript" in flow.headers["content-type"]
     assert (await client.get("/ui/interviews.js")).status_code == 200
     assert (await client.get("/ui/interviews.css")).status_code == 200
-    for page in ("/ui/", "/ui/builds.html", "/ui/interviews.html"):
+    for page in ("/ui/", "/ui/interviews.html"):
         assert 'href="interviews.html"' in (await client.get(page)).text
     for bad in ("/ui/../config.py", "/ui/%2e%2e%2fconfig.py", "/ui/routers.py", "/ui/static"):
         r = await client.get(bad)
         assert r.status_code == 404, bad
-
-
-async def test_ui_builds_page_uses_build_apis_only(make_client: AppFactory) -> None:
-    client = await make_client()
-    page = await client.get("/ui/builds.html")
-    assert page.status_code == 200 and 'src="builds.js"' in page.text
-    assert 'href="builds.html"' in (await client.get("/ui/")).text  # 작업대에서 오갈 수 있게
-    js = (await client.get("/ui/builds.js")).text
-    # 진행 막대는 두 화면이 같이 쓰는 stages.js — 빌드의 stage_log(단계·시각·비용)만 읽는다
-    stages = await client.get("/ui/stages.js")
-    assert stages.status_code == 200 and "javascript" in stages.headers["content-type"]
-    assert "stage_log" in stages.text and 'src="stages.js"' in page.text
-    assert 'src="stages.js"' in (await client.get("/ui/")).text
-    for hidden in ("hidden_plan", "contract.", "content"):
-        assert hidden not in stages.text, hidden
-    assert "/builds?limit=" in js and "/artifacts" in js and "/delivery-targets" in js
-    # 숨은 계획 원문·계약 원문·파일 본문은 API 가 내주지 않는다 — 화면도 그 칸을 기대하지 않는다.
-    # 케이스 설명·의도한 실패 사유는 승인자용 /cases 로만 받는다 [확정: 2026-11-11 사용자 — 문제를 쓸지 정하는 사람이 본다]
-    assert "/cases" in js and "intended_reason" in js
-    # README 본문(/readme)·진행자 자료 본문(/facilitator)은 지원자가 받는 글이다 — 그 두 API 의 content 만 허용.
-    # 문제 분석 판의 원래 판(README.full.md)도 /readme 응답의 full 로만 — 승인 화면에서 지원자 README 와 함께 본다 (#151)
-    assert (
-        'data-t="readme"' in js
-        and 'data-t="full"' in js
-        and 'data-t="facilitator"' in js
-        and "/builds/${encodeURIComponent(id)}/${res}" in js
-    )
-    rest = js.replace("v.full.content", "").replace("v.content", "").replace("a.content", "")
-    for hidden in ("hidden_plan", "contract", "content"):
-        assert hidden not in rest, hidden
 
 
 async def test_ui_disabled_returns_404(make_client: AppFactory) -> None:
@@ -98,8 +68,8 @@ def test_ui_shows_two_tier_clarification_answers() -> None:
 
 
 def test_ui_shows_analysis_stage() -> None:
-    """문제 분석 판 (#151): 명세 승인 화면은 지원자가 받는 글·요구가 드러나는 길·사실·흘림 검토 표시를,
-    진행자 보기는 지원자가 받은 글·사실·열림 조건을 보인다 — 흘림은 사람이 화면을 보고 거른다 (analysis-stage.md §5.1)."""
+    """문제 분석 판 (#151): 명세 승인 화면은 지원자가 받는 글·요구가 드러나는 길·사실·흘림 검토 표시를 보인다
+    — 흘림은 사람이 화면을 보고 거른다 (analysis-stage.md §5.1)."""
     from pathlib import Path
 
     from task_spec.spec import analysis_request as ar
@@ -128,6 +98,3 @@ def test_ui_shows_analysis_stage() -> None:
         ar.FLAG_ALL_MENTIONED,
     ):
         assert flag.startswith("요청 글·사실"), flag
-    builds = (static / "builds.js").read_text("utf-8")
-    for field in ("s1.background", "s1.request", "s1.facts", "c.ask_when", "x.ask_when"):
-        assert field in builds, field

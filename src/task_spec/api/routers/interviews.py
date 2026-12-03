@@ -39,20 +39,6 @@ from task_spec.interview_incidents import (
     validate_incident,
 )
 from task_spec.interview_stream import QuestionStream
-from task_spec.interview_trace import (
-    acceptances as trace_acceptances,
-)
-from task_spec.interview_trace import (
-    projection as trace_projection,
-)
-from task_spec.interview_trace import (
-    source_current as trace_source_current,
-)
-from task_spec.interview_trace import (
-    success_units,
-    trace_key,
-    validate_links,
-)
 from task_spec.interviews import (
     GeneralQuestion,
     InterviewSpec,
@@ -83,7 +69,6 @@ from task_spec.schemas.interview_answer import (
     TargetedAnswerDraftOutput,
 )
 from task_spec.schemas.interview_incident import IncidentInterviewInput, IncidentInterviewOutput
-from task_spec.schemas.interview_trace import SuccessTraceInput, SuccessTraceOutput
 from task_spec.spec.analysis_request import apply_analysis, draft_analysis_request
 from task_spec.spec.build import build_common
 from task_spec.spec.common import plan_common
@@ -91,7 +76,6 @@ from task_spec.spec.draft import FLAG_DRAFT_FAILED
 from task_spec.spec.feature import apply_feature, draft_feature_task
 from task_spec.spec.slots import build_slots
 from task_spec.spec.store import CommonKey
-from task_spec.starter.store import BuildRuleError
 from task_spec.starter.templates import TEMPLATE_FOR_SUB
 
 logger = logging.getLogger(__name__)
@@ -262,14 +246,6 @@ class AnswersRequest(BaseModel):
 class TargetedAnswerDraftRequest(BaseModel):
     revision: int = Field(ge=1)
     question: str = Field(min_length=1, max_length=4000)
-
-
-class BuildInterviewRequest(BaseModel):
-    revision: int = Field(ge=1)
-
-
-class SuccessTraceRequest(BuildInterviewRequest):
-    refresh: bool = False
 
 
 class ApproveRequest(BaseModel):
@@ -555,144 +531,6 @@ async def start(
 @router.get("/{interview_id}")
 async def get_interview(interview_id: str, request: Request) -> dict[str, Any]:
     return _view(await _load(request, interview_id))
-
-
-async def _trace_context(request: Request, row: dict[str, Any]):
-    state = row["state"]
-    if state.get("incident_source") != "known_problem":
-        return None, None, None
-    if state["stage"] == "approved":
-        approved = await _store(request).approved(row["id"], row["revision"] - 1)
-        if approved is None:
-            raise InterviewConflict("승인한 명세 판본을 찾을 수 없습니다")
-        payload = approved["payload"]
-        return (
-            PublicIncident.model_validate(payload["incident"]) if payload.get("incident") else None,
-            AnswerValidationRecord.model_validate(payload["answer_validation"])
-            if payload.get("answer_validation")
-            else None,
-            TaskItem.model_validate(payload["common_task"]),
-        )
-    raw = state.get("incident_confirmed") or state.get("incident_draft")
-    if not raw:
-        return None, None, None
-    incident = PublicIncident.model_validate(raw)
-    record = (
-        AnswerValidationRecord.model_validate(state["answer_validation"])
-        if state.get("answer_validation")
-        else None
-    )
-    if not validation_current(incident, state):
-        record = None
-    spec = InterviewSpec.model_validate(state["spec"]) if state.get("spec") else None
-    task = (
-        spec.common_task
-        if spec and spec.incident == incident and spec.answer_validation == record
-        else None
-    )
-    return incident, record, task
-
-
-async def _success_trace_view(request: Request, row: dict[str, Any]) -> dict[str, Any]:
-    incident, record, task = await _trace_context(request, row)
-    if incident is None:
-        return {
-            "revision": row["revision"],
-            "conditions": [],
-            "can_link": False,
-            "linked": False,
-            "source_current": False,
-            "build": None,
-        }
-    key = trace_key(incident, record, task) if record and task else None
-    cached = await _store(request).success_trace(row["id"], key) if key else None
-    if cached and record and task and trace_source_current(incident, record):
-        try:
-            validate_links(
-                SuccessTraceOutput.model_validate(cached["output"]),
-                success_units(incident),
-                task,
-                record,
-            )
-        except ValueError:
-            logger.warning("성공 조건 연결 기록 재확인 필요 interview=%s", row["id"])
-            cached = None
-    builds = getattr(request.app.state, "builds", None)
-    candidates = await builds.builds(task.task_id) if task and builds else []
-    build = max((b for b in candidates if b.origin == "request"), key=lambda b: b.seq, default=None)
-    data = trace_projection(incident, record, task, cached=cached, build=build)
-    data["revision"] = row["revision"]
-    return data
-
-
-@router.get("/{interview_id}/success-trace")
-async def get_success_trace(interview_id: str, request: Request):
-    return await _success_trace_view(request, await _load(request, interview_id))
-
-
-@router.post("/{interview_id}/success-trace")
-async def link_success_trace(interview_id: str, body: SuccessTraceRequest, request: Request):
-    row = await _load(request, interview_id)
-    _expect_revision(row, body.revision)
-    incident, record, task = await _trace_context(request, row)
-    if (
-        not incident
-        or not record
-        or not task
-        or task.task_kind != "feature"
-        or not trace_source_current(incident, record)
-    ):
-        raise InterviewInvalid("답안을 검토하고 코딩 명세를 만든 뒤 성공 조건을 연결해 주세요")
-    units = success_units(incident)
-    if not units:
-        raise InterviewInvalid("기준 답안의 성공 기준·지켜야 할 조건을 먼저 정리해 주세요")
-    key = trace_key(incident, record, task)
-    if not body.refresh:
-        existing = await _success_trace_view(request, row)
-        if existing["linked"]:
-            return existing
-    ctx = getattr(request.app.state, "postings", None)
-    if ctx is None or ctx.llm is None or ctx.prompts is None:
-        raise ServiceUnavailable("성공 조건 연결기가 준비되지 않았습니다")
-    try:
-        result = await ctx.llm.call(
-            assemble(
-                ctx.prompts.get("interview_success_trace"),
-                SuccessTraceInput(
-                    success_units_json=json.dumps(units, ensure_ascii=False),
-                    acceptance_json=json.dumps(trace_acceptances(task), ensure_ascii=False),
-                ),
-                ontology_version=row["state"]["spec"]["ontology_version"],
-            ),
-            SuccessTraceOutput,
-        )
-        validate_links(result.parsed, units, task, record)
-    except (SchemaViolation, EmptyResponse, TransientLLMError, ValueError) as exc:
-        raise ServiceUnavailable(
-            "성공 조건의 원문·검사 연결을 확인하지 못했습니다. 다시 시도해 주세요"
-        ) from exc
-    latest = await _load(request, interview_id)
-    current_incident, current_record, current_task = await _trace_context(request, latest)
-    if (
-        not current_incident
-        or not current_record
-        or not current_task
-        or trace_key(current_incident, current_record, current_task) != key
-    ):
-        raise InterviewConflict("사례 또는 명세가 바뀌었습니다. 현재 판본으로 다시 연결해 주세요")
-    saved = await _store(request).save_success_trace(
-        interview_id,
-        latest["revision"],
-        key,
-        {
-            "context_sha256": key,
-            "output": result.parsed.model_dump(mode="json"),
-            "provenance": result.provenance.model_dump(mode="json"),
-        },
-    )
-    if not saved:
-        raise InterviewConflict("인터뷰 판본이 바뀌었습니다. 다시 연결해 주세요")
-    return await _success_trace_view(request, latest)
 
 
 @router.patch("/{interview_id}/drafts")
@@ -1983,41 +1821,6 @@ async def approve(interview_id: str, body: ApproveRequest, request: Request):
     ):
         raise InterviewConflict("인터뷰 판본이 바뀌었거나 이미 승인되었습니다")
     return {"interview_id": interview_id, "revision": body.revision, "status": "approved"}
-
-
-@router.post("/{interview_id}/builds", status_code=202)
-async def build_interview(interview_id: str, body: BuildInterviewRequest, request: Request):
-    row = await _load(request, interview_id)
-    _expect_revision(row, body.revision)
-    _require(row["state"], "approved")
-    approved = await _store(request).approved(interview_id, body.revision - 1)
-    if approved is None:
-        raise InterviewInvalid("승인한 명세 판본을 찾을 수 없습니다")
-    task = TaskItem.model_validate(approved["payload"]["common_task"])
-    builds = getattr(request.app.state, "builds", None)
-    if builds is None:
-        raise ServiceUnavailable("코딩 과제 빌더가 준비되지 않았습니다")
-    try:
-        ready = next(
-            (
-                item
-                for item in await builds.builds(task.task_id)
-                if item.status in ("review", "approved", "published")
-            ),
-            None,
-        )
-        if ready is not None:
-            build, created = ready, False
-        else:
-            build, created = await builds.request_build(task.task_id, approved["approved_by"])
-    except (KeyError, BuildRuleError) as exc:
-        raise InterviewInvalid("코딩 과제 명세를 다시 생성하고 승인해 주세요") from exc
-    return {
-        "build_id": build.build_id,
-        "status": build.status,
-        "created": created,
-        "url": f"/ui/builds.html#{build.build_id}",
-    }
 
 
 def _service(request: Request, authorization: str | None) -> None:

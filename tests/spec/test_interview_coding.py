@@ -1,17 +1,14 @@
 from pathlib import Path
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from task_spec.builder.steps import RealSteps
 from task_spec.interview_coding import coding_template, prepare_coding_incident
 from task_spec.llm import Completion, FakeBackend, LLMClient
 from task_spec.prompting import PromptRegistry
 from task_spec.schemas.interview_case import KnownIncidentCase
 from task_spec.spec.feature import seed_block
 from task_spec.spec.incidents import load_incidents
-from tests.spec.test_feature import _skeleton
 
 
 async def test_confirmed_interview_answers_reach_seed_and_feature_prompt(monkeypatch):
@@ -72,37 +69,3 @@ async def test_prepared_case_keeps_its_supported_coding_environment():
     assert result == incident and not provenance
     with pytest.raises(ValueError, match="코딩 환경"):
         await prepare_coding_incident(incident, coding_template("sw.frontend", None), **kwargs)
-
-
-async def test_builder_uses_embedded_interview_seed_without_public_incident(tmp_path, monkeypatch):
-    from task_spec.builder import steps
-
-    incident = load_incidents(Path("incidents/public_v1"))["sw.backend"]
-    template = coding_template("ai.llm", "backend/java-spring-boot3-jpa")
-    task = _skeleton().model_copy(
-        update={
-            "source_incident": "pub:ai.llm:interview-only",
-            "template_id": template.manifest.template_id,
-            "feature_seed": incident.feature,
-        }
-    )
-    seen = {}
-
-    async def plan(task, template, **kwargs):
-        seen.update(kwargs)
-        return SimpleNamespace(
-            ok=True, contract=object(), hidden_plan=object(), provenance=[], flags=[]
-        )
-
-    monkeypatch.setattr(steps, "plan_contract", plan)
-    real = RealSteps(LLMClient({}), PromptRegistry(Path("prompts")), tmp_path, tmp_path)
-    result = await real.contract(
-        SimpleNamespace(
-            task=task,
-            label=SimpleNamespace(posting_id="fake"),
-            build=SimpleNamespace(ontology_version="fake"),
-        )
-    )
-    assert seen["seed"] == task.feature_seed
-    assert result.seed == task.feature_seed
-    assert result.template == template
