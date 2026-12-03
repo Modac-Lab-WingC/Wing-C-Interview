@@ -587,24 +587,6 @@ test('opening a coding task loads automatic hints that Tab accepts only in a bla
   assert.match(regenerated.requests[1].path,/\/answers\/q1\/draft$/);
 });
 
-test('approved coding specs request the existing build queue explicitly',async()=>{
-  const s=screen('?interview=example&step=9');await tick();
-  s.requests[0].respond({interview_id:'example',stage:'approved',revision:7,competency_ids:[],spec:{
-    common_task:{task_kind:'feature',template_id:'backend/java-spring-boot3-jpa',title:'문서 등록 API'},
-    extension_slots:[],general_questions:[],targeted_questions:[{question_id:'q1',question:'질문',answer:'확인한 답'}],
-  }});await tick();
-  const button=s.get('#content').children.at(-1);
-  assert.equal(button.textContent,'코딩 과제 생성');
-  assert.equal(button.disabled,false);
-  button.emit('click');await tick();
-  assert.match(s.requests[1].path,/\/interviews\/example\/builds$/);
-  assert.equal(JSON.parse(s.requests[1].options.body).revision,7);
-  assert.equal(button.disabled,true);
-  s.requests[1].respond({error:{message:'빌더 연결 실패'}},false);await tick();
-  assert.equal(button.disabled,false);
-  assert.match(s.get('#status').textContent,/빌더 연결 실패/);
-});
-
 test('legacy diagnostic drafts link back to the coding environment selection',async()=>{
   const s=screen('?interview=example&step=8');await tick();
   s.requests[0].respond({interview_id:'example',stage:'task_review',revision:1,posting_id:'existing',incident_confirmation:{},spec:{common_task:{task_kind:'incident'},extension_slots:[],general_questions:[],targeted_questions:[]}});await tick();

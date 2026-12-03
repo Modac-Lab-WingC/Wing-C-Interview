@@ -49,30 +49,3 @@ async def test_draft_and_workflow_revisions_are_independent(test_db_url: str):  
                 "DELETE FROM public.recruiter_interview WHERE id = %s", (interview_id,)
             )
         await store.close()
-
-
-async def test_success_trace_is_append_only_without_changing_approved_snapshot(test_db_url):  # noqa: F811
-    store = await InterviewStore.open(test_db_url)
-    row = await store.create({"stage": "task_review"})
-    iid = row["id"]
-    try:
-        assert await store.approve(iid, 1, {"title": "원본 승인 명세"}, "가상 담당자")
-        before = await store.get(iid)
-        snapshot = await store.approved(iid, 1)
-        assert not await store.save_success_trace(iid, 1, "context-a", {"value": "오래된 판본"})
-        assert await store.save_success_trace(iid, 2, "context-a", {"value": "첫 연결"})
-        assert await store.save_success_trace(iid, 2, "context-a", {"value": "다시 검토한 연결"})
-        assert await store.success_trace(iid, "context-a") == {"value": "다시 검토한 연결"}
-        assert await store.success_trace(iid, "context-b") is None
-        assert await store.get(iid) == before
-        assert await store.approved(iid, 1) == snapshot
-        async with store.pool.connection() as conn:
-            result = await conn.execute(
-                "SELECT count(*) FROM public.interview_success_trace WHERE interview_id=%s", (iid,)
-            )
-            assert (await result.fetchone())[0] == 2
-    finally:
-        async with store.pool.connection() as conn:
-            await conn.execute("DELETE FROM public.evaluation_spec WHERE interview_id=%s", (iid,))
-            await conn.execute("DELETE FROM public.recruiter_interview WHERE id=%s", (iid,))
-        await store.close()

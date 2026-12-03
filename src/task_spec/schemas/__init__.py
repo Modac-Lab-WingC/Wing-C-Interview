@@ -57,11 +57,6 @@ from task_spec.schemas.build import (
     VariantOp,
     ViolationVariant,
 )
-from task_spec.schemas.build_approval import (
-    BuildApprovalDecision,
-    BuildApprovalResult,
-    BuildApprovalState,
-)
 from task_spec.schemas.claims import ClaimExtractionInput, ClaimExtractionOutput, ExtractedClaim
 from task_spec.schemas.documents import DocumentKind, DocumentRef, PseudoCheck, PseudoDocRef
 from task_spec.schemas.domain import (
@@ -171,17 +166,7 @@ from task_spec.schemas.interview_incident import (
     IncidentInterviewOutput,
     InterviewFeatureSeedInput,
 )
-from task_spec.schemas.interview_trace import SuccessTraceInput, SuccessTraceOutput
 from task_spec.schemas.judge_overlap import JudgeOverlapInput, JudgeOverlapOutput, OverlapVerdict
-from task_spec.schemas.package import ReviewDecision
-from task_spec.schemas.pilot import (
-    AskedItem,
-    ExpandedTerms,
-    ExpandTermsInput,
-    ExpandTermsOutput,
-    FacilitatorChooseInput,
-    FacilitatorChooseOutput,
-)
 from task_spec.schemas.postings import (
     AnalyzedLine,
     Candidate,
@@ -233,13 +218,6 @@ from task_spec.schemas.verify_overlap import (
     VerifyParsedVerdict,
     VerifyVerdict,
 )
-from task_spec.schemas.verify_report import (
-    CompileError,
-    ResultClass,
-    TargetRun,
-    TestResult,
-    VerifyReport,
-)
 
 
 def __getattr__(name: str):
@@ -254,8 +232,6 @@ def __getattr__(name: str):
 
 
 __all__ = [
-    "SuccessTraceInput",
-    "SuccessTraceOutput",
     "InterviewAnswerCheckInput",
     "InterviewAnswerCheckOutput",
     "InterviewAnswerInput",
@@ -264,15 +240,6 @@ __all__ = [
     "InterviewAnswerOutput",
     "TargetedAnswerDraftInput",
     "TargetedAnswerDraftOutput",
-    "BuildApprovalDecision",
-    "BuildApprovalResult",
-    "BuildApprovalState",
-    "ReviewDecision",
-    "CompileError",
-    "ResultClass",
-    "TargetRun",
-    "TestResult",
-    "VerifyReport",
     "BuildState",
     "BuildStatus",
     "ContractField",
@@ -366,12 +333,6 @@ __all__ = [
     "SlotQuestionsOutput",
     "GradeSoloInput",
     "GradeSoloOutput",
-    "ExpandTermsInput",
-    "ExpandTermsOutput",
-    "AskedItem",
-    "FacilitatorChooseInput",
-    "FacilitatorChooseOutput",
-    "ExpandedTerms",
     "SolveTaskInput",
     "SolveSelectInput",
     "SolveSelectOutput",
