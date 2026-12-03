@@ -13,11 +13,18 @@
 #   TASK_NGINX_ALLOW    (선택) IP 허용 목록 파일 ('allow 203.0.113.0/24;' 줄들 + 'deny all;')
 #   TASK_NGINX_CORS     (선택) CORS 허용 origin 목록 (기본 docker/nginx/.allow_list, gitignore) — 한 줄에 origin 하나
 #                       ('http://203.0.113.5:3000', 끝 '/' 없이, '#' 주석). 없으면 CORS 헤더를 내지 않는다. tls 모드만
+#   TASK_NGINX_PUBLIC_IP  서버 공인 IPv4 — tls 모드 필수. 레포에 두지 않고 docker/nginx/.env(gitignore, TASK_NGINX_ENV 로 경로 변경)에
+#                       'TASK_NGINX_PUBLIC_IP=203.0.113.5' 로 둔다. Wing 미리보기 server_name(p200NN.<IP 대시>.sslip.io) 조각을 만든다
 #   TASK_NGINX_STATE    (선택) run.sh 가 만드는 설정 조각 위치 (기본 /etc/task-spec/nginx) — 재부팅 후 재시작에도 남아야 해서 /tmp 금지
 #   TASK_NGINX_HTTPS / TASK_NGINX_HTTP  공개 포트 (기본 443 / 80) — bridge 만. host 는 설정 파일의 80·443
 # rootless podman 으로 띄운다. 80·443 은 net.ipv4.ip_unprivileged_port_start=80 필요.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+ENV_FILE="${TASK_NGINX_ENV:-$PWD/.env}"
+if [[ -f "$ENV_FILE" ]]; then
+  source "$ENV_FILE"
+fi
 
 NAME="${TASK_NGINX_NAME:-task-nginx}"
 IMAGE="${TASK_NGINX_IMAGE:-docker.io/library/nginx:1.27-alpine}"
@@ -57,7 +64,14 @@ case "$MODE" in
         printf '"%s" $http_origin;\n' "$line" >> "$cors_conf"
       done < "$CORS"
     fi
+    # 미리보기 server_name — IP 는 .env 에서 (설정 파일에 그대로 들어가므로 IPv4 형식만 받는다)
+    PUBLIC_IP="${TASK_NGINX_PUBLIC_IP:?docker/nginx/.env 에 TASK_NGINX_PUBLIC_IP(서버 공인 IPv4)를 지정하세요}"
+    [[ "$PUBLIC_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] \
+      || { echo "TASK_NGINX_PUBLIC_IP 는 IPv4 형식이어야 합니다 (예 203.0.113.5): $PUBLIC_IP" >&2; exit 1; }
+    preview_conf="$STATE/wing_preview_host.conf"
+    printf 'server_name ~^p(?<wing_preview_port>200[01][0-9])\\.%s\\.sslip\\.io$;\n' "${PUBLIC_IP//./-}" > "$preview_conf"
     mode_args=(-v "$CERTS:/etc/nginx/certs:ro,Z"
+               -v "$preview_conf:/etc/nginx/conf.d/wing_preview_host.conf:ro,Z"
                -v "$cors_conf:/etc/nginx/conf.d/cors_origins.conf:ro,Z"
                -v "$PWD/cors_headers.conf:/etc/nginx/cors_headers.conf:ro,Z")
     ports=(-p "${HTTPS}:443" -p "${HTTP}:80")

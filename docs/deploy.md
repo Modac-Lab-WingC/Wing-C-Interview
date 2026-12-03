@@ -128,7 +128,9 @@ CORS 로 부르는 브라우저는 443 에도 로그인돼 있어야 한다 (다
 reload 로는 바뀌지 않는다 — `podman exec task-nginx md5sum /etc/nginx/nginx.conf` 를 호스트 파일과 비교하고, 다르면 `podman restart task-nginx`.
 
 Wing 코딩 테스트(`Wing-C-TEST`, pod `wing`)도 같은 nginx 가 받는다 — 8443 은 같은 인증서·같은 Basic 인증으로 `wing-web`(`127.0.0.1:8080`)에,
-미리보기 서브도메인(`p200NN.<공인 IP 대시>.sslip.io:8443`)은 인증 없이 `127.0.0.1:200NN` 에 넘긴다 (인증서 `/etc/task-spec/certs/wing-preview/`,
+미리보기 서브도메인(`p200NN.<공인 IP 대시>.sslip.io:8443`)은 인증 없이 `127.0.0.1:200NN` 에 넘긴다. 공인 IP 는 레포에 두지 않는다 —
+`docker/nginx/.env`(gitignore)에 `TASK_NGINX_PUBLIC_IP=<공인 IP>` 를 두면 `run.sh` 가 `server_name` 조각(`/etc/task-spec/nginx/wing_preview_host.conf`)을
+만들어 마운트하고, 없으면 tls 모드에서 멈춘다. IP 가 바뀌면 `.env` 를 고치고 `podman rm -f task-nginx` 후 `run.sh` 를 다시 실행한다 (인증서 `/etc/task-spec/certs/wing-preview/`,
 발급·갱신 훅은 Wing 레포 `.claude/docs/tooling.md`). 갱신 훅은 모든 인증서 갱신에 돌기 때문에, 이 레포의 hook 은 `task-spec` 인증서
 (`TASK_CERT_NAME`)일 때만 복사·reload 한다. 8443 을 쓰려면 방화벽·공유기에서 8443/tcp 도 연다.
 `TASK_NGINX_NETWORK=bridge` 는 예전 방식(`task-net`, 포트 전달) — 접속자 IP 를 모르게 되므로 쓰지 않는다.
